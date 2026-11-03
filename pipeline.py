@@ -79,6 +79,14 @@ ROLLUP_PROMPT = MEMORY_AGENT_MARK + """
 """
 
 
+def stage_prompt(cfg: dict, stage: str, base: str) -> str:
+    """Keep the output contract and recursion marker while adding user preferences."""
+    extra = cfg.get(stage + "_instructions", "").strip()
+    if not extra:
+        return base
+    return base + "\n## 用户补充要求\n" + extra + "\n\n继续遵守上述 JSON 输出结构、证据和隐私规则。仅处理下方提供的输入，不调用工具。\n"
+
+
 # ---- context building -------------------------------------------------------------
 
 def event_line(e) -> str:
@@ -125,14 +133,22 @@ def finish_batch(c, bid, status, stats=None, error=None):
 def in_batch(c, kind, trigger, work):
     """Run work(batch_id) in one transaction; a failure rolls everything back and is recorded."""
     bid = start_batch(c, kind, trigger)
+    tracking = JOB["running"] and threading.current_thread().ident == JOB.get("thread_id")
+    if tracking:
+        JOB["batch_started_at"] = now_iso()
     try:
         stats = work(bid)
         finish_batch(c, bid, "ok", stats)
+        if tracking:
+            JOB["batch_counts"] = {**JOB["batch_counts"], kind: JOB["batch_counts"].get(kind, 0) + 1}
         return stats
     except Exception as e:
         c.rollback()
         finish_batch(c, bid, "error", error=str(e)[:2000])
         raise
+    finally:
+        if tracking:
+            JOB["batch_started_at"] = None
 
 
 def last_ok(c, kind):
@@ -202,7 +218,7 @@ def digest_step(cfg, trigger) -> dict | None:
             return None
 
         def work(bid):
-            result = run_agent(cfg["digest_agent_command"] or cfg["memory_agent_command"], DIGEST_PROMPT + "\n" + "\n\n".join(blocks),
+            result = run_agent(cfg["digest_agent_command"] or cfg["memory_agent_command"], stage_prompt(cfg, "digest", DIGEST_PROMPT) + "\n" + "\n\n".join(blocks),
                                cfg["memory_agent_timeout_seconds"])
             texts = {str(d.get("session")): str(d.get("digest") or "").strip() for d in result.get("digests") or [] if isinstance(d, dict)}
             done = 0
@@ -283,7 +299,7 @@ def consolidate_step(cfg, trigger) -> dict | None:
             room -= block_len
         scopes = {"global"} | {f"project:{it['project']}" for it in picked if it["project"]}
         mem_aliases, mem_text = memory_context(c, cfg, sorted(scopes))
-        prompt = (CONSOLIDATE_PROMPT.replace("{kinds}", " / ".join(cfg["memory_policies"]))
+        prompt = (stage_prompt(cfg, "consolidate", CONSOLIDATE_PROMPT.replace("{kinds}", " / ".join(cfg["memory_policies"])))
                   + "\n## 已有记忆\n" + mem_text + "\n\n## 输入\n" + "\n\n".join(blocks))
 
         def work(bid):
@@ -350,7 +366,7 @@ def compact_step(cfg, trigger) -> dict | None:
                 used += len(line) + 1
             if len(aliases) < 2:
                 continue
-            prompt = COMPACT_PROMPT.replace("{scope}", scope) + "\n" + "\n".join(lines)
+            prompt = stage_prompt(cfg, "compact", COMPACT_PROMPT.replace("{scope}", scope)) + "\n" + "\n".join(lines)
 
             def work(bid):
                 result = run_agent(cfg["memory_agent_command"], prompt, cfg["memory_agent_timeout_seconds"])
@@ -408,7 +424,7 @@ def rollup_step(cfg, trigger) -> dict | None:
                 text = "\n\n".join(f"[{r['period_start']} 这一周]\n{r['body']}" for r in g["rows"])
                 sessions = sorted({s for r in g["rows"] for s in json.loads(r["session_ids"] or "[]")})
                 label = g["period_start"][:7]
-            prompt = ROLLUP_PROMPT.replace("{project}", g["project"] or "未归属项目").replace("{period}", label) + "\n" + text
+            prompt = stage_prompt(cfg, "rollup", ROLLUP_PROMPT.replace("{project}", g["project"] or "未归属项目").replace("{period}", label)) + "\n" + text
 
             def work(bid, g=g, sessions=sessions, prompt=prompt):
                 result = run_agent(cfg["digest_agent_command"] or cfg["memory_agent_command"], prompt, cfg["memory_agent_timeout_seconds"])
@@ -425,7 +441,8 @@ def rollup_step(cfg, trigger) -> dict | None:
 
 # ---- the job ----------------------------------------------------------------------------------
 
-JOB = {"running": False, "step": "", "trigger": None, "started_at": None, "finished_at": None, "result": None, "error": None}
+JOB = {"running": False, "step": "", "trigger": None, "started_at": None, "finished_at": None, "result": None, "error": None,
+       "completed_steps": [], "batch_counts": {}, "batch_started_at": None, "progress": None}
 JOB_LOCK = threading.Lock()
 
 
@@ -439,21 +456,46 @@ def lifecycle() -> dict:
         c.close()
 
 
+def has_pending_work(cfg=None, trigger="manual") -> bool:
+    """Recheck eligibility even without new files: idle sessions and failed work can become due."""
+    cfg = cfg or config()
+    c = conn()
+    try:
+        eligible, _ = digest_candidates(c, cfg)
+        return bool(eligible or (pending_inputs(c) and should_consolidate(c, cfg, trigger)))
+    finally:
+        c.close()
+
+
 def run_pipeline(trigger="manual") -> dict:
     """digest (until nothing is eligible) → consolidate (until inputs are used up) → compact → rollup."""
     if not JOB_LOCK.acquire(blocking=False):
         return {"ok": False, "error": "记忆流水线已在运行"}
-    JOB.update(running=True, step="lifecycle", trigger=trigger, started_at=now_iso(), finished_at=None, result=None, error=None)
+    JOB.update(running=True, step="lifecycle", trigger=trigger, started_at=now_iso(), finished_at=None, result=None, error=None,
+               completed_steps=[], batch_counts={}, batch_started_at=None, progress=None,
+               thread_id=threading.current_thread().ident)
     totals = {"digests": 0, "consolidations": 0, "ops": {}, "rejected": 0, "proposals": 0, "merged": 0, "rollups": 0}
+    def report():
+        JOB["progress"] = {**totals, "ops": dict(totals["ops"])}
+
+    def advance(step):
+        JOB["completed_steps"] = [*JOB["completed_steps"], JOB["step"]]
+        JOB["step"] = step
+        report()
+
     try:
         cfg = config()
-        totals["lifecycle"] = lifecycle()
         if not cfg["memory_agent_command"].strip():
             raise ValueError("请先在 Settings 配置 code agent command")
-        JOB["step"] = "digest"
+        if not has_pending_work(cfg, trigger):
+            JOB["result"] = totals
+            return {"ok": True, "skipped": True, "reason": "unchanged", **totals}
+        totals["lifecycle"] = lifecycle()
+        advance("digest")
         while (r := digest_step(cfg, trigger)) and r["digests"]:
             totals["digests"] += r["digests"]
-        JOB["step"] = "consolidate"
+            report()
+        advance("consolidate")
         c = conn()
         try:
             due = should_consolidate(c, cfg, trigger)
@@ -465,19 +507,23 @@ def run_pipeline(trigger="manual") -> dict:
                 totals["ops"][op] = totals["ops"].get(op, 0) + r.get(op, 0)
             totals["rejected"] += len(r["rejected"])
             totals["proposals"] += r["proposals"]
-        JOB["step"] = "compact"
+            report()
+        advance("compact")
         if r := compact_step(cfg, trigger):
             totals["merged"] = r["merged"]
-        JOB["step"] = "rollup"
+        advance("rollup")
         if r := rollup_step(cfg, trigger):
             totals["rollups"] = r["rollups"]
+        report()
+        JOB["completed_steps"] = [*JOB["completed_steps"], JOB["step"]]
         JOB["result"] = totals
         return {"ok": True, **totals}
     except Exception as e:
         JOB["error"] = str(e)[:2000]
         return {"ok": False, "error": JOB["error"], **totals}
     finally:
-        JOB.update(running=False, step="", finished_at=now_iso())
+        report()
+        JOB.update(running=False, finished_at=now_iso(), batch_started_at=None)
         JOB_LOCK.release()
 
 

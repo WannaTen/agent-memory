@@ -34,6 +34,16 @@ claude -p --output-format json --tools "" --no-session-persistence
 
 点 **Update memory** 手动运行；或在 Settings 打开自动运行，每次扫描后按阈值执行（会消耗 agent 额度）。
 
+在设置里可点击 **使用 Codex** 或 **使用 Claude** 填入命令预设，再点 **保存设置**。Codex 预设为：
+
+```text
+codex exec --skip-git-repo-check --ephemeral --sandbox read-only --color never -
+```
+
+需要先在运行服务的环境完成 Codex 登录。此命令从 stdin 读取 prompt，只把最终回复输出到 stdout；不要加 `--json`（它输出的是事件流）。可自行加 `--model <模型名>`。摘要命令留空时跟随记忆命令，也可以单独指定。
+
+**自定义 Prompt** 可分别填写会话摘要、记忆更新、记忆整理和工作日志的补充要求，例如“优先记录用户明确表达的长期偏好”。这些要求分别保存为 `digest_instructions`、`consolidate_instructions`、`compact_instructions`、`rollup_instructions`，在该阶段下一次运行时生效，留空恢复默认。内置 JSON 输出结构、证据规则及会话防回采标记仍保留；内置模板位于 `pipeline.py`。
+
 ## 流程
 
 1. **采集 + 裁剪**（每 15 分钟，不调用模型）：每个 source adapter 把原始会话映射为统一事件，入库前裁剪：
@@ -49,5 +59,9 @@ claude -p --output-format json --tools "" --no-session-persistence
    - 按周、按月汇总摘要。
    - 过期、归档、清除按策略表自动进行。
 3. **审核**：UI 里可以固定、编辑、归档、删除记忆，查看每条的证据和历史，审批模型对固定或明确表达过的记忆提出的修改；删除会话会连同摘要和证据一起忘掉。`GET /api/memories/export?scope=<scope>` 导出 Markdown（怎么用记忆还在设计中）。
+
+扫描会持久保存来源指纹（文件列表、大小和修改时间等），无变化时跳过内容读取与解析；重建索引可强制重读。仍会轻量检查文件元数据，以发现新增会话。命令来源没有可检查的文件时间，需要运行命令后按记录去重。
+
+没有符合条件的待摘要会话或待合并输入时，会跳过记忆更新，不调用模型。仍会处理已积压的输入、失败后待重试的任务，以及达到空闲时间的会话；自动模式继续遵守原有合并阈值。记忆过期、归档等本地规则检查独立执行。
 
 所有来源都只读访问。

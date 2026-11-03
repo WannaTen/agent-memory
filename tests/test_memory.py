@@ -5,6 +5,7 @@ import sys
 import tempfile
 import textwrap
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 os.environ.setdefault("AMH_DATA", tempfile.mkdtemp(prefix="amh-test-") + "/data")
@@ -257,8 +258,22 @@ class PipelineTest(unittest.TestCase):
                            msg("user", [{"type": "tool_result", "content": "SECRET FILE BODY"}]), msg("user", "好"))
         self.write_session("short", msg("user", "就一句"))
         store.scan()
-        r = pipeline.run_pipeline()
+        observed = []
+        original = pipeline.run_agent
+
+        def observe(*args, **kwargs):
+            observed.append((pipeline.JOB["step"], pipeline.JOB["batch_started_at"], list(pipeline.JOB["completed_steps"])))
+            return original(*args, **kwargs)
+
+        with patch.object(pipeline, "run_agent", side_effect=observe):
+            r = pipeline.run_pipeline()
         self.assertTrue(r["ok"], r)
+        self.assertEqual(pipeline.JOB["completed_steps"], ["lifecycle", "digest", "consolidate", "compact", "rollup"])
+        self.assertEqual(pipeline.JOB["batch_counts"]["digest"], 1)
+        self.assertEqual(pipeline.JOB["progress"]["digests"], 1)
+        self.assertIsNone(pipeline.JOB["batch_started_at"])
+        self.assertTrue(observed)
+        self.assertTrue(all(started and stage not in done for stage, started, done in observed))
         self.assertEqual((r["digests"], r["consolidations"], r["ops"]["add"]), (1, 1, 1))
         digest_prompt = next(p for p in self.prompts() if "写摘要" in p)
         self.assertTrue(digest_prompt.startswith(adapters.MEMORY_AGENT_MARK))
@@ -271,7 +286,9 @@ class PipelineTest(unittest.TestCase):
         self.assertEqual((m["content"], m["origin"]), ("始终用中文回复", "explicit"))
         self.assertEqual(c.execute("SELECT consumed_at IS NOT NULL FROM digests").fetchone()[0], 1)
 
-        again = pipeline.run_pipeline()
+        with patch.object(pipeline, "run_agent", side_effect=AssertionError("unchanged input must not call a model")):
+            again = pipeline.run_pipeline()
+        self.assertTrue(again["skipped"])
         self.assertEqual((again["digests"], again["consolidations"]), (0, 0))
 
         self.write_session("s1", msg("user", "记住要中文"), msg("assistant", "好的"))
@@ -291,6 +308,11 @@ class PipelineTest(unittest.TestCase):
         eligible, waiting = pipeline.digest_candidates(c, store.config())
         c.close()
         self.assertEqual((len(eligible), waiting), (0, 1))
+        self.assertFalse(pipeline.has_pending_work())
+        self.assertTrue(store.scan()["unchanged"])
+        later = mem.iso_days_before(now, -1)
+        with patch.object(pipeline, "now_iso", return_value=later):
+            self.assertTrue(pipeline.has_pending_work())
 
     def test_imports_feed_consolidation(self):
         mdir = self.src / "-w-proj" / "memory"
@@ -358,6 +380,10 @@ class PipelineTest(unittest.TestCase):
         store.update_config({"memory_agent_command": f"{sys.executable} -c 'import sys; sys.exit(3)'"})
         r = pipeline.run_pipeline()
         self.assertFalse(r["ok"])
+        self.assertEqual(pipeline.JOB["step"], "consolidate")
+        self.assertNotIn("consolidate", pipeline.JOB["completed_steps"])
+        self.assertIsNone(pipeline.JOB["batch_started_at"])
+        self.assertFalse(pipeline.JOB["running"])
         c = store.conn()
         self.assertEqual(len(pipeline.pending_inputs(c)), 1)
         self.assertEqual(c.execute("SELECT status FROM batches ORDER BY id DESC").fetchone()[0], "error")
@@ -365,6 +391,22 @@ class PipelineTest(unittest.TestCase):
 
 
 class HelpersTest(unittest.TestCase):
+    def test_custom_stage_instructions(self):
+        cfg = store.normalize({"digest_instructions": "保留错误原因", "consolidate_instructions": "优先记录用户偏好"})
+        for stage, base in [("digest", pipeline.DIGEST_PROMPT), ("consolidate", pipeline.CONSOLIDATE_PROMPT),
+                            ("compact", pipeline.COMPACT_PROMPT), ("rollup", pipeline.ROLLUP_PROMPT)]:
+            prompt = pipeline.stage_prompt(cfg, stage, base)
+            self.assertTrue(prompt.startswith(adapters.MEMORY_AGENT_MARK))
+            self.assertIn(base, prompt)
+            extra = cfg[stage + "_instructions"]
+            if extra:
+                self.assertIn(extra, prompt)
+                self.assertIn("JSON", prompt)
+            else:
+                self.assertEqual(prompt, base)
+        self.assertNotIn("优先记录用户偏好", pipeline.stage_prompt(cfg, "digest", pipeline.DIGEST_PROMPT))
+        self.assertEqual(store.normalize({"digest_instructions": None})["digest_instructions"], "")
+
     def test_parse_agent_output(self):
         inner = {"ops": [{"op": "noop"}]}
         envelope = {"type": "result", "is_error": False, "result": "好的：\n```json\n" + json.dumps(inner) + "\n```"}

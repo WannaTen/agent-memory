@@ -13,53 +13,230 @@
 .mrow{display:block;padding:13px 18px;border-bottom:1px solid rgba(37,50,74,.56)}.mrow:last-child{border-bottom:0}.mhead{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.mhead .rowtitle{flex:1;min-width:200px}
 .detail{margin-top:10px;padding:10px 12px;background:#0e1728;border:1px solid var(--line);border-radius:8px;font-size:12px}.detail h4{margin:8px 0 6px;font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.08em}.detail .line{padding:4px 0;border-bottom:1px dashed rgba(37,50,74,.7);color:#c7d4ea}.detail .line:last-child{border-bottom:0}
 textarea.edit{width:100%;min-height:70px;margin-top:8px;background:#0e1728;border:1px solid var(--line);border-radius:8px;padding:8px;outline:none;color:inherit;font:inherit}.proposal{border-left:3px solid var(--amber)}.jsonarea{min-height:150px!important;font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace}
+.language-control{display:flex;align-items:center;gap:7px;cursor:pointer;position:relative;white-space:nowrap}.language-control input{position:absolute;opacity:0;width:40px;height:24px;left:24px;margin:0;z-index:1;cursor:pointer}.language-track{width:40px;height:24px;background:#263651;border-radius:99px;padding:3px}.language-track:after{content:"";display:block;width:18px;height:18px;border-radius:50%;background:var(--blue);transition:transform .2s}.language-control input:checked+.language-track{background:#236b62}.language-control input:checked+.language-track:after{transform:translateX(16px)}.language-control input:focus-visible+.language-track{outline:2px solid var(--blue);outline-offset:3px}@media(max-width:600px){.top{align-items:flex-start;gap:12px;flex-wrap:wrap}.actions{flex-wrap:wrap}.cols{grid-template-columns:1fr}.toolbar{flex-wrap:wrap}.search{min-width:0;max-width:100%}.section{overflow-x:auto}}
+
+/* Size tracks from the viewport, rather than translated text's intrinsic width. */
+html{scrollbar-gutter:stable}.side{flex:0 0 214px}.main{min-width:0;margin:0 auto}.grid{grid-template-columns:minmax(0,1.35fr) repeat(2,minmax(0,1fr))}.two{grid-template-columns:minmax(0,1.25fr) minmax(0,1fr)}.cols{grid-template-columns:repeat(3,minmax(0,1fr))}.card,.section,.field{min-width:0}.field input,.field select,.field textarea{width:100%;min-width:0}.form{width:100%}.card{min-height:210px}.card h3{min-height:36px;margin-bottom:10px}.metricrow{gap:12px}.metric{flex:1;min-width:0}.metric small{min-height:40px}.top .actions{flex-shrink:0}.top .btn{width:136px}.sectionhead{min-height:73px;gap:12px}.sectionhead>.btn{width:100px;flex-shrink:0}.toolbar>.search{width:280px}.toolbar>#memoryStatus{width:150px}.field>label{min-height:34px}.hint{min-height:50px}.check{min-height:40px}.nav button{height:40px}.preset-buttons{display:flex;gap:8px}.preset-buttons .btn{width:140px}.language-control{flex-shrink:0}
+@media(max-width:900px){.side{flex-basis:70px}.grid,.two{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){.cols{grid-template-columns:minmax(0,1fr)}.top .btn{width:116px}.toolbar>.search{width:100%}.toolbar>#memoryStatus{width:150px}}
+.default-prompt{min-width:0;border:1px solid var(--line);border-radius:8px;background:#0e1728}.default-prompt summary{padding:10px;cursor:pointer;color:var(--muted)}.default-prompt pre{margin:0;padding:0 12px 12px;max-height:240px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace;color:#cfdcf0}
+.job-progress{margin-bottom:20px}.progress-steps{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;list-style:none;margin:0;padding:16px 18px}.progress-steps li{border-top:3px solid var(--line);padding-top:8px;color:var(--muted)}.progress-steps li.done{border-color:var(--green);color:var(--green)}.progress-steps li.current{border-color:var(--blue);color:var(--blue)}.progress-steps li.failed{border-color:var(--red);color:var(--red)}.progress-info{padding:0 18px 12px;overflow-wrap:anywhere}@media(max-width:600px){.progress-steps{grid-template-columns:1fr}.progress-steps li{border-top:0;border-left:3px solid var(--line);padding:4px 8px}}
+.session-expander{display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;margin-right:6px;border-radius:6px;background:#1c2d4a;color:var(--blue);vertical-align:middle}.session-expander:focus-visible{outline:2px solid var(--blue);outline-offset:2px}.table tr.expanded>td{background:#16233a}.table .session-detail-row>td{padding:0;background:#0e1728}.session-detail-row #sessionDetail{margin:0!important;border:0;border-radius:0}.session-detail-row .event .rowbody{min-width:0}.session-detail-row .sectionhead h2{overflow-wrap:anywhere;min-width:0}
 </style></head>
-<body><div class="app"><aside class="side"><div class="brand"><i></i>Memory Hub</div><nav class="nav"><button class="active" data-page="overview">◈　Overview</button><button data-page="sessions">▣　Sessions</button><button data-page="memory">✦　Memory</button><button data-page="sources">◌　Sources</button><button data-page="settings">⚙　Settings</button></nav><div class="sidefoot">local · read only intake</div></aside><main class="main"><header class="top"><div><div class="status"><span class="dot"></span><span id="jobState">Watching</span><span id="lastSync"></span></div></div><div class="actions"><button class="btn" id="refresh">Run now</button><button class="btn primary" id="runMemory">Update memory</button></div></header>
+<body><div class="app"><aside class="side"><div class="brand"><i></i>Memory Hub</div><nav class="nav"><button class="active" data-page="overview">◈　<span data-i18n="Overview">Overview</span></button><button data-page="sessions">▣　<span data-i18n="Sessions">Sessions</span></button><button data-page="memory">✦　<span data-i18n="Memory">Memory</span></button><button data-page="sources">◌　<span data-i18n="Sources">Sources</span></button><button data-page="settings">⚙　<span data-i18n="Settings">Settings</span></button></nav><div class="sidefoot" data-i18n="local · read only intake">local · read only intake</div></aside><main class="main"><header class="top"><div><div class="status"><span class="dot"></span><span id="jobState" data-i18n="Watching">Watching</span><span id="lastSync"></span></div></div><div class="actions"><label class="language-control"><span>EN</span><input id="languageToggle" type="checkbox" role="switch" aria-label="切换中文 / Switch to English"><span class="language-track" aria-hidden="true"></span><span>中文</span></label><button class="btn" id="refresh" data-i18n="Run now">Run now</button><button class="btn primary" id="runMemory" data-i18n="Update memory">Update memory</button></div></header>
 
-<section id="overview" class="page active"><h1>Work memory</h1><div class="sub">Your agent work, one durable thread.</div>
+<section id="memoryProgress" class="section job-progress" aria-live="polite" hidden><div class="sectionhead"><h2 id="progressTitle"></h2><span class="sub" id="progressElapsed"></span></div><ol id="progressSteps" class="progress-steps"></ol><div class="progress-info" id="progressInfo"></div><div class="progress-info sub" id="progressWaiting"></div></section>
+<section id="overview" class="page active"><h1 data-i18n="Work memory">Work memory</h1><div class="sub" data-i18n="Your agent work, one durable thread.">Your agent work, one durable thread.</div>
 <div class="grid" style="margin-top:22px">
-<div class="card"><h3>Live intake</h3><div class="metricrow"><div class="metric"><div class="big" id="sessionCount">0</div><small>sessions</small></div><div class="metric"><div class="big" id="eventCount">0</div><small>trimmed events</small></div><div class="metric"><div class="big" id="importCount">0</div><small>agent memories</small></div></div><div class="source-row" id="sourcePills"></div></div>
-<div class="card"><h3>Memory</h3><div class="metricrow"><div class="metric"><div class="big" id="memoryCount">0</div><small>active</small></div><div class="metric"><div class="big" id="staleCount">0</div><small>stale</small></div></div><div class="source-row" id="attentionPills"></div></div>
-<div class="card"><h3>Pipeline</h3><div class="metricrow"><div class="metric"><div class="big" id="toDigest">0</div><small>sessions to digest</small></div><div class="metric"><div class="big" id="inputCount">0</div><small>inputs to merge</small></div></div><div class="source-row"><span class="pill blue" id="autoState">manual</span><span class="pill" id="inProgress"></span></div></div>
+<div class="card"><h3 data-i18n="Live intake">Live intake</h3><div class="metricrow"><div class="metric"><div class="big" id="sessionCount">0</div><small data-i18n="sessions">sessions</small></div><div class="metric"><div class="big" id="eventCount">0</div><small data-i18n="trimmed events">trimmed events</small></div><div class="metric"><div class="big" id="importCount">0</div><small data-i18n="agent memories">agent memories</small></div></div><div class="source-row" id="sourcePills"></div></div>
+<div class="card"><h3 data-i18n="Memory">Memory</h3><div class="metricrow"><div class="metric"><div class="big" id="memoryCount">0</div><small data-i18n="active">active</small></div><div class="metric"><div class="big" id="staleCount">0</div><small data-i18n="stale">stale</small></div></div><div class="source-row" id="attentionPills"></div></div>
+<div class="card"><h3 data-i18n="Pipeline">Pipeline</h3><div class="metricrow"><div class="metric"><div class="big" id="toDigest">0</div><small data-i18n="sessions to digest">sessions to digest</small></div><div class="metric"><div class="big" id="inputCount">0</div><small data-i18n="inputs to merge">inputs to merge</small></div></div><div class="source-row"><span class="pill blue" id="autoState" data-i18n="manual">manual</span><span class="pill" id="inProgress"></span></div></div>
 </div>
-<div class="two"><div class="section"><div class="sectionhead"><h2>Recent digests</h2><button class="btn" data-go="sessions">Sessions</button></div><div class="list" id="digestList"></div></div><div class="section"><div class="sectionhead"><h2>Memory ledger</h2><button class="btn" data-go="memory">Open</button></div><div class="list" id="ledger"></div></div></div>
-<div class="section" style="margin-top:14px"><div class="sectionhead"><h2>Pipeline runs</h2><span class="sub" id="jobError"></span></div><div class="list" id="batchList"></div></div></section>
+<div class="two"><div class="section"><div class="sectionhead"><h2 data-i18n="Recent digests">Recent digests</h2><button class="btn" data-go="sessions" data-i18n="Sessions">Sessions</button></div><div class="list" id="digestList"></div></div><div class="section"><div class="sectionhead"><h2 data-i18n="Memory ledger">Memory ledger</h2><button class="btn" data-go="memory" data-i18n="Open">Open</button></div><div class="list" id="ledger"></div></div></div>
+<div class="section" style="margin-top:14px"><div class="sectionhead"><h2 data-i18n="Pipeline runs">Pipeline runs</h2><span class="sub" id="jobError"></span></div><div class="list" id="batchList"></div></div></section>
 
-<section id="sessions" class="page"><h1>Sessions</h1><div class="toolbar"><input class="search" id="sessionSearch" placeholder="Filter project, source or title"><span class="sub" id="sessionTotal"></span></div>
-<div class="section" id="sessionDetail" style="margin-bottom:14px" hidden><div class="sectionhead"><h2 id="detailTitle"></h2><div class="rowactions"><button class="btn" id="deleteSession">Delete session</button><button class="btn" id="closeDetail">Close</button></div></div><div id="detailDigests"></div><div class="list" id="detailEvents"></div></div>
-<div class="section"><table class="table"><thead><tr><th>Source</th><th>Session</th><th>Project</th><th>Events</th><th>Digested</th><th>Updated</th></tr></thead><tbody id="sessionTable"></tbody></table></div></section>
+<section id="sessions" class="page"><h1 data-i18n="Sessions">Sessions</h1><div class="toolbar"><input class="search" id="sessionSearch" placeholder="Filter project, source or title" data-i18n-placeholder="Filter project, source or title"><span class="sub" id="sessionTotal"></span></div>
+<div class="section" id="sessionDetail" style="margin-bottom:14px" hidden><div class="sectionhead"><h2 id="detailTitle"></h2><div class="rowactions"><button class="btn" id="deleteSession" data-i18n="Delete session">Delete session</button><button class="btn" id="closeDetail" data-i18n="Close">Close</button></div></div><div id="detailDigests"></div><div class="list" id="detailEvents"></div></div>
+<div class="section"><table class="table"><thead><tr><th data-i18n="Source">Source</th><th data-i18n="Session">Session</th><th data-i18n="Project">Project</th><th data-i18n="Events">Events</th><th data-i18n="Digested">Digested</th><th data-i18n="Updated">Updated</th></tr></thead><tbody id="sessionTable"></tbody></table></div></section>
 
-<section id="memory" class="page"><h1>Memory</h1><div class="toolbar"><input class="search" id="memorySearch" placeholder="Search memory"><select class="search" id="memoryStatus"><option value="active">Active</option><option value="stale">Stale</option><option value="review">Needs review</option><option value="archived">Archived</option><option value="all">All</option></select><a class="btn" href="/api/memories/export" target="_blank">Export Markdown</a><span class="sub" id="memoryTotal"></span></div>
-<div class="section" id="proposalBox" style="margin-bottom:14px" hidden><div class="sectionhead"><h2>Proposed changes</h2><span class="sub">The model may not change pinned, edited or explicitly stated memories on its own</span></div><div class="list" id="proposalList"></div></div>
+<section id="memory" class="page"><h1 data-i18n="Memory">Memory</h1><div class="toolbar"><input class="search" id="memorySearch" placeholder="Search memory" data-i18n-placeholder="Search memory"><select class="search" id="memoryStatus"><option value="active" data-i18n="Active">Active</option><option value="stale" data-i18n="Stale">Stale</option><option value="review" data-i18n="Needs review">Needs review</option><option value="archived" data-i18n="Archived">Archived</option><option value="all" data-i18n="All">All</option></select><a class="btn" href="/api/memories/export" target="_blank" data-i18n="Export Markdown">Export Markdown</a><span class="sub" id="memoryTotal"></span></div>
+<div class="section" id="proposalBox" style="margin-bottom:14px" hidden><div class="sectionhead"><h2 data-i18n="Proposed changes">Proposed changes</h2><span class="sub" data-i18n="The model may not change pinned, edited or explicitly stated memories on its own">The model may not change pinned, edited or explicitly stated memories on its own</span></div><div class="list" id="proposalList"></div></div>
 <div class="section"><div class="list" id="memoryList"></div></div></section>
 
-<section id="sources" class="page"><h1>Sources</h1><div class="sub">Add any agent with a compatible adapter.</div><div class="section" style="margin-top:22px" id="sourceList"></div><button class="btn primary" style="margin-top:14px" id="addSource">＋ Add source</button>
+<section id="sources" class="page"><h1 data-i18n="Sources">Sources</h1><div class="sub" data-i18n="Add any agent with a compatible adapter.">Add any agent with a compatible adapter.</div><div class="section" style="margin-top:22px" id="sourceList"></div><button class="btn primary" style="margin-top:14px" id="addSource" data-i18n="＋ Add source">＋ Add source</button>
 <div class="section" style="margin-top:14px;padding:20px" id="sourceEditor" hidden><form class="form" id="sourceForm">
-<div class="field"><label>Name</label><input name="sourceName" required></div>
-<div class="field"><label>Kind</label><select name="kind"><option value="claude">claude · Claude Code JSONL</option><option value="codex">codex · Codex rollout JSONL</option><option value="droid">droid · Factory Droid JSONL</option><option value="devin">devin · Devin CLI SQLite</option><option value="jsonl">jsonl · generic, field mapping</option><option value="json">json · generic, field mapping</option><option value="command">command · run a command, JSON / JSONL / text output</option><option value="claude-memory">claude-memory · Claude Code auto memory</option><option value="codex-memory">codex-memory · Codex memories</option></select></div>
-<div class="field" data-for="path"><label>Path (file or directory)</label><input name="path" placeholder="~/.my-agent/sessions"></div>
-<div class="field" data-for="command"><label>Command</label><input name="command" placeholder="my-agent export --json"></div>
-<div data-for="map"><h3 class="formhead">Field mapping</h3><div class="hint">Dotted paths, "|" separates alternatives. Empty = default. Records whose role is not user/assistant are dropped.</div>
+<div class="field"><label data-i18n="Name">Name</label><input name="sourceName" required></div>
+<div class="field"><label data-i18n="Kind">Kind</label><select name="kind"><option value="claude">claude · Claude Code JSONL</option><option value="codex">codex · Codex rollout JSONL</option><option value="droid">droid · Factory Droid JSONL</option><option value="devin">devin · Devin CLI SQLite</option><option value="jsonl" data-i18n="jsonl · generic, field mapping">jsonl · generic, field mapping</option><option value="json" data-i18n="json · generic, field mapping">json · generic, field mapping</option><option value="command" data-i18n="command · run a command, JSON / JSONL / text output">command · run a command, JSON / JSONL / text output</option><option value="claude-memory" data-i18n="claude-memory · Claude Code auto memory">claude-memory · Claude Code auto memory</option><option value="codex-memory" data-i18n="codex-memory · Codex memories">codex-memory · Codex memories</option></select></div>
+<div class="field" data-for="path"><label data-i18n="Path (file or directory)">Path (file or directory)</label><input name="path" placeholder="~/.my-agent/sessions"></div>
+<div class="field" data-for="command"><label data-i18n="Command">Command</label><input name="command" placeholder="my-agent export --json"></div>
+<div data-for="map"><h3 class="formhead" data-i18n="Field mapping">Field mapping</h3><div class="hint" data-i18n="Dotted paths, &quot;|&quot; separates alternatives. Empty = default. Records whose role is not user/assistant are dropped.">Dotted paths, "|" separates alternatives. Empty = default. Records whose role is not user/assistant are dropped.</div>
 <div class="cols" style="margin-top:10px" id="mapFields"></div></div>
-<label class="check"><input type="checkbox" name="enabled"> Enabled</label>
-<div class="actions"><button class="btn primary" type="submit">Save source</button><button class="btn" type="button" id="deleteSource">Delete</button><button class="btn" type="button" id="cancelSource">Cancel</button></div>
+<label class="check"><input type="checkbox" name="enabled"><span data-i18n="Enabled"> Enabled</span></label>
+<div class="actions"><button class="btn primary" type="submit" data-i18n="Save source">Save source</button><button class="btn" type="button" id="deleteSource" data-i18n="Delete">Delete</button><button class="btn" type="button" id="cancelSource" data-i18n="Cancel">Cancel</button></div>
 </form></div></section>
 
-<section id="settings" class="page"><h1>Settings</h1><div class="section" style="margin-top:22px;padding:20px"><form class="form" id="settingsForm">
-<label class="check"><input type="checkbox" name="auto_memory"> Update memory automatically after each scan (uses your agent quota)</label>
-<div class="field"><label>Memory agent command (merging and compaction)</label><input name="memory_agent_command" placeholder='claude -p --output-format json --tools "" --no-session-persistence'><span class="hint">Gets the prompt on stdin and prints JSON. It runs in data/memory-agent; sessions it records there are not indexed.</span></div>
-<div class="field"><label>Digest agent command (optional, a cheaper model; empty = same as above)</label><input name="digest_agent_command" placeholder='claude -p --output-format json --tools "" --no-session-persistence --model haiku'></div>
-<div class="cols"><div class="field"><label>Scan interval (minutes)</label><input name="scan_interval_minutes" type="number" min="1"></div><div class="field"><label>Agent timeout (seconds)</label><input name="memory_agent_timeout_seconds" type="number" min="10"></div><div class="field"><label>Digest sessions updated within (days, 0 = all)</label><input name="summarize_since_days" type="number" min="0"></div></div>
-<h3 class="formhead">Trimming</h3><div class="hint">Applied while indexing. Tool outputs, reasoning and injected instructions are always dropped. Rebuild the index to apply changes to existing sessions.</div>
-<div class="cols"><div class="field"><label>Message (characters)</label><input name="trim.message_chars" type="number" min="200"></div><div class="field"><label>Tool call stub (0 = drop)</label><input name="trim.tool_call_chars" type="number" min="0"></div><div class="field"><label>Tool error (0 = drop)</label><input name="trim.tool_error_chars" type="number" min="0"></div></div>
-<h3 class="formhead">Memory policies</h3><div class="hint">One entry per kind: singleton, stale_after_days, half_life_days, archive_after_days, max_per_scope. See docs/memory-design.md.</div>
+<section id="settings" class="page"><h1 data-i18n="Settings">Settings</h1><div class="section" style="margin-top:22px;padding:20px"><form class="form" id="settingsForm">
+<label class="check"><input type="checkbox" name="auto_memory"><span data-i18n="Update memory automatically after each scan (uses your agent quota)"> Update memory automatically after each scan (uses your agent quota)</span></label>
+<div class="preset-buttons"><button class="btn" type="button" data-agent-preset="codex" data-i18n="Use Codex">Use Codex</button><button class="btn" type="button" data-agent-preset="claude" data-i18n="Use Claude">Use Claude</button></div>
+<div class="hint" data-i18n="Presets set both stages. Save settings to apply; you can edit either command before saving.">Presets set both stages. Save settings to apply; you can edit either command before saving.</div>
+<div class="field"><label data-i18n="Memory agent command (merging and compaction)">Memory agent command (merging and compaction)</label><input name="memory_agent_command" placeholder='claude -p --output-format json --tools "" --no-session-persistence'><span class="hint" data-i18n="Gets the prompt on stdin and prints JSON. It runs in data/memory-agent; sessions it records there are not indexed.">Gets the prompt on stdin and prints JSON. It runs in data/memory-agent; sessions it records there are not indexed.</span></div>
+<div class="field"><label data-i18n="Digest agent command (optional, a cheaper model; empty = same as above)">Digest agent command (optional, a cheaper model; empty = same as above)</label><input name="digest_agent_command" placeholder='claude -p --output-format json --tools "" --no-session-persistence --model haiku'></div>
+<div class="cols"><div class="field"><label data-i18n="Scan interval (minutes)">Scan interval (minutes)</label><input name="scan_interval_minutes" type="number" min="1"></div><div class="field"><label data-i18n="Agent timeout (seconds)">Agent timeout (seconds)</label><input name="memory_agent_timeout_seconds" type="number" min="10"></div><div class="field"><label data-i18n="Digest sessions updated within (days, 0 = all)">Digest sessions updated within (days, 0 = all)</label><input name="summarize_since_days" type="number" min="0"></div></div>
+<h3 class="formhead" data-i18n="Custom prompts">Custom prompts</h3><div class="hint" data-i18n="Prompt placeholders are filled at runtime; your instructions below are appended to this default.">Prompt placeholders are filled at runtime; your instructions below are appended to this default.</div><div class="hint" data-i18n="Optional instructions added to each built-in prompt. Leave empty for defaults. JSON format and evidence rules remain required.">Optional instructions added to each built-in prompt. Leave empty for defaults. JSON format and evidence rules remain required.</div>
+<div class="field"><label data-i18n="Session digest instructions">Session digest instructions</label><details class="default-prompt" open><summary data-i18n="Default prompt (read only)">Default prompt (read only)</summary><pre data-default-prompt="digest" lang="zh-CN"></pre></details><textarea name="digest_instructions"></textarea></div>
+<div class="field"><label data-i18n="Memory update instructions">Memory update instructions</label><details class="default-prompt" open><summary data-i18n="Default prompt (read only)">Default prompt (read only)</summary><pre data-default-prompt="consolidate" lang="zh-CN"></pre></details><textarea name="consolidate_instructions"></textarea></div>
+<div class="field"><label data-i18n="Memory compaction instructions">Memory compaction instructions</label><details class="default-prompt" open><summary data-i18n="Default prompt (read only)">Default prompt (read only)</summary><pre data-default-prompt="compact" lang="zh-CN"></pre></details><textarea name="compact_instructions"></textarea></div>
+<div class="field"><label data-i18n="Work log instructions">Work log instructions</label><details class="default-prompt" open><summary data-i18n="Default prompt (read only)">Default prompt (read only)</summary><pre data-default-prompt="rollup" lang="zh-CN"></pre></details><textarea name="rollup_instructions"></textarea></div>
+<h3 class="formhead" data-i18n="Trimming">Trimming</h3><div class="hint" data-i18n="Applied while indexing. Tool outputs, reasoning and injected instructions are always dropped. Rebuild the index to apply changes to existing sessions.">Applied while indexing. Tool outputs, reasoning and injected instructions are always dropped. Rebuild the index to apply changes to existing sessions.</div>
+<div class="cols"><div class="field"><label data-i18n="Message (characters)">Message (characters)</label><input name="trim.message_chars" type="number" min="200"></div><div class="field"><label data-i18n="Tool call stub (0 = drop)">Tool call stub (0 = drop)</label><input name="trim.tool_call_chars" type="number" min="0"></div><div class="field"><label data-i18n="Tool error (0 = drop)">Tool error (0 = drop)</label><input name="trim.tool_error_chars" type="number" min="0"></div></div>
+<h3 class="formhead" data-i18n="Memory policies">Memory policies</h3><div class="hint" data-i18n="One entry per kind: singleton, stale_after_days, half_life_days, archive_after_days, max_per_scope. See docs/memory-design.md.">One entry per kind: singleton, stale_after_days, half_life_days, archive_after_days, max_per_scope. See docs/memory-design.md.</div>
 <div class="field"><textarea class="jsonarea" name="json.memory_policies"></textarea></div>
-<h3 class="formhead">Pipeline thresholds</h3>
+<h3 class="formhead" data-i18n="Pipeline thresholds">Pipeline thresholds</h3>
 <div class="field"><textarea class="jsonarea" name="json.pipeline"></textarea></div>
-<div class="actions"><button class="btn primary" type="submit">Save settings</button><button class="btn" type="button" id="reindex">Rebuild index</button></div>
+<div class="actions"><button class="btn primary" type="submit" data-i18n="Save settings">Save settings</button><button class="btn" type="button" id="reindex" data-i18n="Rebuild index">Rebuild index</button></div>
 </form></div></section>
 </main></div><div class="notice" id="notice"></div>
 <script>
+const translations = {
+  "Default prompt (read only)": "默认 Prompt（只读）",
+  "Prompt placeholders are filled at runtime; your instructions below are appended to this default.": "模板中的占位符会在运行时填入；下方补充要求将追加到此默认 Prompt。",
+  "Use Codex": "使用 Codex",
+  "Use Claude": "使用 Claude",
+  "Presets set both stages. Save settings to apply; you can edit either command before saving.": "预设同时设置摘要与记忆命令，保存设置后生效；保存前可分别修改。",
+  "Custom prompts": "自定义 Prompt",
+  "Optional instructions added to each built-in prompt. Leave empty for defaults. JSON format and evidence rules remain required.": "补充要求将加入各阶段内置 Prompt，留空使用默认规则。仍须遵守 JSON 格式和证据规则。",
+  "Session digest instructions": "会话摘要补充要求",
+  "Memory update instructions": "记忆更新补充要求",
+  "Memory compaction instructions": "记忆整理补充要求",
+  "Work log instructions": "工作日志补充要求",
+  "Last error: ": "上次错误：",
+  "Memory update failed: ": "记忆更新失败：",
+  "Memory updated · ": "记忆已更新 · ",
+  "Invalid JSON: ": "JSON 格式无效：",
+  "Failed to load: ": "加载失败：",
+  "review": "待审核",
+  "archived": "已归档",
+  "superseded": "已替代",
+  "retired": "已停用",
+  "add": "添加",
+  "confirm": "确认",
+  "revise": "修订",
+  "retire": "停用",
+  "supersede": "替代",
+  "Overview": "概览",
+  "Sessions": "会话",
+  "Memory": "记忆",
+  "Sources": "来源",
+  "Settings": "设置",
+  "local · read only intake": "本地运行 · 只读采集",
+  "Watching": "监听中",
+  "Run now": "立即扫描",
+  "Update memory": "更新记忆",
+  "Work memory": "工作记忆",
+  "Your agent work, one durable thread.": "将智能体的工作汇成持久的记忆。",
+  "Live intake": "实时采集",
+  "sessions": "会话",
+  "trimmed events": "裁剪后的事件",
+  "agent memories": "智能体记忆",
+  "active": "有效",
+  "stale": "过期",
+  "Pipeline": "处理流程",
+  "sessions to digest": "待摘要会话",
+  "inputs to merge": "待合并输入",
+  "manual": "手动",
+  "Recent digests": "最近摘要",
+  "Memory ledger": "记忆账本",
+  "Open": "打开",
+  "Pipeline runs": "运行记录",
+  "Filter project, source or title": "按项目、来源或标题筛选",
+  "Delete session": "删除会话",
+  "Close": "关闭",
+  "Source": "来源",
+  "Session": "会话",
+  "Project": "项目",
+  "Events": "事件",
+  "Digested": "已摘要",
+  "Updated": "更新时间",
+  "Search memory": "搜索记忆",
+  "Active": "有效",
+  "Stale": "过期",
+  "Needs review": "待审核",
+  "Archived": "已归档",
+  "All": "全部",
+  "Export Markdown": "导出 Markdown",
+  "Proposed changes": "待审核修改",
+  "The model may not change pinned, edited or explicitly stated memories on its own": "模型不能自行修改已固定、已编辑或明确表达的记忆",
+  "Add any agent with a compatible adapter.": "通过兼容适配器接入任意智能体。",
+  "＋ Add source": "＋ 添加来源",
+  "Name": "名称",
+  "Kind": "类型",
+  "Path (file or directory)": "路径（文件或目录）",
+  "Command": "命令",
+  "Field mapping": "字段映射",
+  "Enabled": "启用",
+  "Save source": "保存来源",
+  "Delete": "删除",
+  "Cancel": "取消",
+  "Update memory automatically after each scan (uses your agent quota)": "每次扫描后自动更新记忆（消耗智能体额度）",
+  "Memory agent command (merging and compaction)": "记忆智能体命令（合并与整理）",
+  "Gets the prompt on stdin and prints JSON. It runs in data/memory-agent; sessions it records there are not indexed.": "从标准输入接收提示词并输出 JSON。在 data/memory-agent 中运行，该目录中记录的会话不会被索引。",
+  "Digest agent command (optional, a cheaper model; empty = same as above)": "摘要智能体命令（可选，可用低成本模型；留空沿用上方命令）",
+  "Scan interval (minutes)": "扫描间隔（分钟）",
+  "Agent timeout (seconds)": "智能体超时（秒）",
+  "Digest sessions updated within (days, 0 = all)": "摘要范围：最近更新的会话（天，0 表示全部）",
+  "Trimming": "内容裁剪",
+  "Applied while indexing. Tool outputs, reasoning and injected instructions are always dropped. Rebuild the index to apply changes to existing sessions.": "在索引时应用。始终丢弃工具输出、推理过程和注入指令。重建索引可将更改应用到已有会话。",
+  "Message (characters)": "消息长度（字符）",
+  "Tool call stub (0 = drop)": "工具调用摘要长度（0 表示丢弃）",
+  "Tool error (0 = drop)": "工具错误长度（0 表示丢弃）",
+  "Memory policies": "记忆策略",
+  "One entry per kind: singleton, stale_after_days, half_life_days, archive_after_days, max_per_scope. See docs/memory-design.md.": "每种记忆类型配置一项：singleton、stale_after_days、half_life_days、archive_after_days、max_per_scope。详见 docs/memory-design.md。",
+  "Pipeline thresholds": "处理流程阈值",
+  "Save settings": "保存设置",
+  "Rebuild index": "重建索引",
+  "Edit": "编辑",
+  "Unpin": "取消固定",
+  "Pin": "固定",
+  "Keep": "保留",
+  "Archive": "归档",
+  "Restore": "恢复",
+  "Details": "详情",
+  "Accept": "接受",
+  "Reject": "拒绝",
+  "Save": "保存",
+  "Evidence": "证据",
+  "History": "历史",
+  "none": "无",
+  "explicit": "明确表达",
+  "pinned": "已固定",
+  "No memories yet": "暂无记忆",
+  "No runs yet": "暂无运行记录",
+  "No sessions yet": "暂无会话",
+  "No memories here": "暂无符合条件的记忆",
+  "No sources": "暂无来源",
+  "No events": "暂无事件",
+  "Digests appear once sessions go idle and memory is updated": "会话空闲并更新记忆后，会在这里显示摘要",
+  "nothing waiting": "暂无待处理项",
+  "agent not configured": "尚未配置智能体",
+  "automatic": "自动",
+  "none in progress": "暂无进行中的任务",
+  "proposals": "修改建议",
+  "need review": "待审核",
+  "yes": "是",
+  "partly": "部分",
+  "no": "否",
+  "merged": "已合并",
+  "pending": "待处理",
+  "just now": "刚刚",
+  "no changes": "无更改",
+  "Scanning…": "正在扫描…",
+  "Updating memory in the background…": "正在后台更新记忆…",
+  "Memory update already running": "记忆更新已在运行",
+  "Session deleted": "会话已删除",
+  "Source saved · Run now to index it": "来源已保存 · 点击“立即扫描”建立索引",
+  "Saved": "已保存",
+  "Rebuilding index…": "正在重建索引…",
+  "Delete this session from the index, together with its digests and evidence? It will not be indexed again.": "确定从索引中删除此会话及其摘要和证据？此会话将不再被索引。",
+  "Delete this memory with its evidence and history?": "确定删除此记忆及其证据和历史？",
+  "Re-read all sources with the current trimming settings? Memories and digest progress are kept.": "使用当前裁剪设置重新读取所有来源？记忆和摘要进度将保留。",
+  "jsonl · generic, field mapping": "jsonl · 通用，支持字段映射",
+  "json · generic, field mapping": "json · 通用，支持字段映射",
+  "command · run a command, JSON / JSONL / text output": "command · 运行命令，输出 JSON / JSONL / 文本",
+  "claude-memory · Claude Code auto memory": "claude-memory · Claude Code 自动记忆",
+  "codex-memory · Codex memories": "codex-memory · Codex 记忆",
+  "Dotted paths, \"|\" separates alternatives. Empty = default. Records whose role is not user/assistant are dropped.": "使用点分路径，以“|”分隔备选项；留空使用默认值。只保留 user/assistant 角色的记录。"
+};
+let language = 'zh';
+try { const saved = localStorage.getItem('memory-hub-language'); if (saved === 'en' || saved === 'zh') language = saved; } catch {}
+function t(text) { return language === 'zh' ? (translations[text] || text) : text; }
+function tr(en, zh) { return language === 'zh' ? zh : en; }
+function applyLanguage() {
+  document.documentElement.lang = language === 'zh' ? 'zh-CN' : 'en';
+  document.querySelector('#languageToggle').checked = language === 'zh';
+  document.querySelectorAll('[data-i18n]').forEach(el => el.textContent = t(el.dataset.i18n));
+  document.querySelectorAll('[data-i18n-placeholder]').forEach(el => el.placeholder = t(el.dataset.i18nPlaceholder));
+}
+
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const MAP_FIELDS = ['session', 'ts', 'role', 'content', 'cwd', 'title', 'records'];
 const MAP_KINDS = ['jsonl', 'json', 'command'];
@@ -74,9 +251,9 @@ function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;'
 function ago(s, short) {
   if (!s) return '—';
   const d = new Date(s); if (isNaN(d)) return s;
-  const sec = (d - Date.now()) / 1000, f = new Intl.RelativeTimeFormat('en', {numeric: 'auto', style: short ? 'narrow' : 'long'});
+  const sec = (d - Date.now()) / 1000, f = new Intl.RelativeTimeFormat(language === 'zh' ? 'zh-CN' : 'en', {numeric: 'auto', style: short ? 'narrow' : 'long'});
   for (const [u, n] of [['day', 86400], ['hour', 3600], ['minute', 60]]) if (Math.abs(sec) >= n) return f.format(Math.round(sec / n), u);
-  return 'just now';
+  return t("just now");
 }
 let toastTimer;
 function toast(msg, sticky) {
@@ -89,8 +266,8 @@ function go(page) {
 }
 function jobSummary(r) {
   if (!r) return '';
-  const ops = Object.entries(r.ops || {}).filter(([, n]) => n).map(([k, n]) => `${n} ${k}`).join(', ') || 'no changes';
-  return `${r.digests} digests · ${ops}` + (r.proposals ? ` · ${r.proposals} proposals` : '') + (r.rejected ? ` · ${r.rejected} rejected` : '') + (r.merged ? ` · ${r.merged} merged` : '');
+  const ops = Object.entries(r.ops || {}).filter(([, n]) => n).map(([k, n]) => `${n} ${t(k)}`).join(', ') || t("no changes");
+  return tr(`${r.digests} digests · ${ops}`, `${r.digests} 个摘要 · ${ops}`) + (r.proposals ? tr(` · ${r.proposals} proposals`, ` · ${r.proposals} 条建议`) : '') + (r.rejected ? tr(` · ${r.rejected} rejected`, ` · ${r.rejected} 条已拒绝`) : '') + (r.merged ? tr(` · ${r.merged} merged`, ` · ${r.merged} 条已合并`) : '');
 }
 
 async function load() {
@@ -101,26 +278,61 @@ async function load() {
   render();
   if (!state.settingsDirty) fillSettings();
   const job = status.job;
-  if (state.wasRunning && !job.running) toast(job.error ? 'Memory update failed: ' + job.error : 'Memory updated · ' + jobSummary(job.result));
+  if (state.wasRunning && !job.running) toast(job.error ? t('Memory update failed: ') + job.error : t('Memory updated · ') + jobSummary(job.result));
   state.wasRunning = job.running;
 }
 
 function memoryRow(x, full) {
   const badges = [`<span class="badge">${esc(x.kind)}</span>`, `<span class="badge violet">${esc(x.scope)}</span>`];
-  if (x.status !== 'active') badges.push(`<span class="badge ${STATUS_BADGE[x.status] ?? ''}">${esc(x.status)}</span>`);
-  if (x.origin === 'explicit') badges.push('<span class="badge green">explicit</span>');
-  if (x.pinned) badges.push('<span class="badge amber">pinned</span>');
-  const meta = `${x.sources} source${x.sources === 1 ? '' : 's'} · ${Math.round(x.score * 100)}% · confirmed ${ago(x.last_confirmed_at)}`;
+  if (x.status !== 'active') badges.push(`<span class="badge ${STATUS_BADGE[x.status] ?? ''}">${esc(t(x.status))}</span>`);
+  if (x.origin === 'explicit') badges.push(`<span class="badge green">${t("explicit")}</span>`);
+  if (x.pinned) badges.push(`<span class="badge amber">${t("pinned")}</span>`);
+  const meta = tr(`${x.sources} source${x.sources === 1 ? '' : 's'} · ${Math.round(x.score * 100)}% · confirmed ${ago(x.last_confirmed_at)}`, `${x.sources} 个来源 · ${Math.round(x.score * 100)}% · 确认于${ago(x.last_confirmed_at)}`);
   if (!full) return `<div class="row">${badges[0]}<div class="rowmain"><div class="rowtitle">${esc(x.title)}</div><div class="rowmeta">${esc(x.scope)} · ${esc(meta)}</div></div></div>`;
   const live = ['active', 'stale'].includes(x.status);
-  const acts = [`<button class="btn mini" data-act="${x.pinned ? 'unpin' : 'pin'}">${x.pinned ? 'Unpin' : 'Pin'}</button>`, '<button class="btn mini" data-act="edit">Edit</button>',
-    x.status === 'review' ? '<button class="btn mini" data-act="keep">Keep</button>' : live ? '<button class="btn mini" data-act="archive">Archive</button>' : '<button class="btn mini" data-act="restore">Restore</button>',
-    '<button class="btn mini" data-act="detail">Details</button>', '<button class="btn mini" data-act="delete">Delete</button>'].join('');
+  const acts = [`<button class="btn mini" data-act="${x.pinned ? 'unpin' : 'pin'}">${x.pinned ? t("Unpin") : t("Pin")}</button>`, `<button class="btn mini" data-act="edit">${t("Edit")}</button>`,
+    x.status === 'review' ? `<button class="btn mini" data-act="keep">${t("Keep")}</button>` : live ? `<button class="btn mini" data-act="archive">${t("Archive")}</button>` : `<button class="btn mini" data-act="restore">${t("Restore")}</button>`,
+    `<button class="btn mini" data-act="detail">${t("Details")}</button>`, `<button class="btn mini" data-act="delete">${t("Delete")}</button>`].join('');
   return `<div class="mrow" data-id="${x.id}"><div class="mhead">${badges.join('')}<div class="rowtitle">${esc(x.title)}</div><div class="rowactions">${acts}</div></div>
     <div class="rowbody">${esc(x.content)}</div><div class="rowmeta">${esc(meta)}</div><div class="slot"></div></div>`;
 }
 
+const JOB_STAGES = ['lifecycle', 'digest', 'consolidate', 'compact', 'rollup'];
+function stageName(stage) {
+  const names = {lifecycle:['Lifecycle checks','策略检查'], digest:['Session digests','会话摘要'],
+    consolidate:['Memory update','记忆更新'], compact:['Memory compaction','记忆整理'], rollup:['Work logs','工作日志']};
+  return names[stage] ? tr(...names[stage]) : stage;
+}
+function duration(start, end) {
+  const seconds = Math.max(0, Math.floor(((end ? new Date(end) : new Date()) - new Date(start)) / 1000));
+  return `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
+}
+function renderProgress() {
+  const job = state.status?.job;
+  $('#memoryProgress').hidden = !job?.started_at;
+  if (!job?.started_at) return;
+  $('#progressTitle').textContent = job.running ? tr('Updating memory', '正在更新记忆')
+    : job.error ? tr('Memory update failed', '记忆更新失败') : tr('Memory updated', '记忆更新完成');
+  $('#progressElapsed').textContent = tr('Elapsed: ', '耗时：') + duration(job.started_at, job.finished_at);
+  const done = job.completed_steps || JOB_STAGES.slice(0, Math.max(0, JOB_STAGES.indexOf(job.step)));
+  $('#progressSteps').innerHTML = JOB_STAGES.map((stage, i) => {
+    const completed = done.includes(stage), current = stage === job.step && !completed;
+    const status = completed ? 'done' : current ? (job.error ? 'failed' : 'current') : '';
+    return `<li class="${status}" ${current ? 'aria-current="step"' : ''}>${completed ? '✓' : i + 1} · ${esc(stageName(stage))}${job.batch_counts?.[stage] ? ` · ${job.batch_counts[stage]} ${tr('batches', '批完成')}` : ''}</li>`;
+  }).join('');
+  const p = job.progress || job.result;
+  $('#progressInfo').textContent = p ? tr(
+    `${p.digests || 0} digests · ${p.consolidations || 0} updates · ${p.merged || 0} merged · ${p.rollups || 0} work logs`,
+    `${p.digests || 0} 个摘要 · ${p.consolidations || 0} 批记忆更新 · ${p.merged || 0} 条已合并 · ${p.rollups || 0} 份工作日志`) : tr(
+    `${state.status.counts.to_digest} sessions awaiting digest · ${state.status.counts.inputs} inputs awaiting merge`,
+    `${state.status.counts.to_digest} 个会话待摘要 · ${state.status.counts.inputs} 个输入待合并`);
+  $('#progressWaiting').textContent = job.error || (job.running ? job.batch_started_at
+    ? tr('Processing batch / waiting for model response · ', '正在处理批次 / 等待模型返回 · ') + duration(job.batch_started_at)
+    : job.completed_steps ? tr('Preparing next step…', '正在准备下一步…') : tr('Processing current stage…', '正在处理当前阶段…') : '');
+}
+
 function render() {
+  renderProgress();
   const {counts, config: c, latest, job, batches, digests} = state.status, ss = state.sessions, mm = state.memories, ms = counts.memories;
   $('#sessionCount').textContent = counts.sessions;
   $('#eventCount').textContent = counts.events;
@@ -129,78 +341,127 @@ function render() {
   $('#staleCount').textContent = ms.stale || 0;
   $('#toDigest').textContent = counts.to_digest;
   $('#inputCount').textContent = counts.inputs;
-  $('#inProgress').textContent = counts.in_progress ? `${counts.in_progress} in progress` : 'none in progress';
-  $('#autoState').textContent = !c.memory_agent_command ? 'agent not configured' : c.auto_memory ? 'automatic' : 'manual';
-  $('#attentionPills').innerHTML = [[counts.proposals, 'proposals'], [ms.review || 0, 'need review']].filter(([n]) => n)
-    .map(([n, l]) => `<span class="pill" style="color:var(--amber)">${n} ${l}</span>`).join('') || '<span class="pill violet">nothing waiting</span>';
-  $('#jobState').textContent = job.running ? `Updating memory · ${job.step}…` : 'Watching';
+  $('#inProgress').textContent = counts.in_progress ? tr(`${counts.in_progress} in progress`, `${counts.in_progress} 项进行中`) : t("none in progress");
+  $('#autoState').textContent = !c.memory_agent_command ? t("agent not configured") : c.auto_memory ? t("automatic") : t("manual");
+  $('#attentionPills').innerHTML = [[counts.proposals, 'proposals'], [ms.review || 0, t("need review")]].filter(([n]) => n)
+    .map(([n, l]) => `<span class="pill" style="color:var(--amber)">${n} ${t(l)}</span>`).join('') || `<span class="pill violet">${t("nothing waiting")}</span>`;
+  $('#jobState').textContent = job.running ? tr(`Updating memory · ${stageName(job.step)}…`, `正在更新记忆 · ${stageName(job.step)}…`) : t("Watching");
   $('#runMemory').disabled = job.running;
-  $('#jobError').textContent = job.error ? 'Last error: ' + job.error : '';
+  $('#jobError').textContent = job.error ? t('Last error: ') + job.error : '';
   $('#lastSync').textContent = latest ? '· ' + ago(latest) : '';
-  $('#sourcePills').innerHTML = Object.entries(c.sources).map(([k, v]) => `<span class="pill ${v.enabled ? 'ok' : ''}">${esc(k)} ${v.enabled ? '· on' : '· off'}</span>`).join('');
+  $('#sourcePills').innerHTML = Object.entries(c.sources).map(([k, v]) => `<span class="pill ${v.enabled ? 'ok' : ''}">${esc(k)} ${v.enabled ? tr('· on', '· 开启') : tr('· off', '· 关闭')}</span>`).join('');
 
-  $('#digestList').innerHTML = digests.map(d => `<div class="row"><span class="badge">${esc(d.project || '—')}</span><div class="rowmain"><div class="rowtitle">${esc(d.title || d.session_id)}</div><div class="rowbody">${esc(d.body)}</div></div><span class="sub">${ago(d.ts_end)}</span></div>`).join('') || '<div class="empty">Digests appear once sessions go idle and memory is updated</div>';
-  $('#ledger').innerHTML = (state.memoryStatus === 'active' ? mm : []).slice(0, 8).map(x => memoryRow(x, false)).join('') || '<div class="empty">No memories yet</div>';
+  $('#digestList').innerHTML = digests.map(d => `<div class="row"><span class="badge">${esc(d.project || '—')}</span><div class="rowmain"><div class="rowtitle">${esc(d.title || d.session_id)}</div><div class="rowbody">${esc(d.body)}</div></div><span class="sub">${ago(d.ts_end)}</span></div>`).join('') || `<div class="empty">${t("Digests appear once sessions go idle and memory is updated")}</div>`;
+  $('#ledger').innerHTML = (state.memoryStatus === 'active' ? mm : []).slice(0, 8).map(x => memoryRow(x, false)).join('') || `<div class="empty">${t("No memories yet")}</div>`;
   $('#batchList').innerHTML = batches.map(b => {
     const st = JSON.parse(b.stats || '{}'), info = b.error || Object.entries(st).filter(([, v]) => typeof v === 'number' && v).map(([k, v]) => `${v} ${k}`).join(', ');
     return `<div class="row"><span class="badge ${b.status === 'error' ? 'red' : b.status === 'ok' ? 'green' : 'amber'}">${esc(b.kind)}</span><div class="rowmain"><div class="rowtitle">${esc(info || b.status)}</div><div class="rowmeta">${esc(b.trigger)} · ${ago(b.started_at)}</div></div></div>`;
-  }).join('') || '<div class="empty">No runs yet</div>';
+  }).join('') || `<div class="empty">${t("No runs yet")}</div>`;
 
-  $('#sessionTotal').textContent = `${ss.length} of ${counts.sessions} sessions`;
+  $('#sessionTotal').textContent = tr(`${ss.length} of ${counts.sessions} sessions`, `${ss.length} / ${counts.sessions} 个会话`);
+  const sessionDetail = $('#sessionDetail');
+  sessionDetail.remove();
   $('#sessionTable').innerHTML = ss.map(x => {
-    const done = x.digested_seq >= x.last_seq ? 'yes' : x.digested_seq >= 0 ? 'partly' : 'no';
-    return `<tr class="clickable" data-session="${esc(x.id)}"><td><span class="badge">${esc(x.source)}</span></td><td>${esc(x.title || x.id)}</td><td>${esc(x.project || '—')}</td><td>${x.event_count || 0}</td><td>${done}</td><td>${ago(x.updated_at)}</td></tr>`;
-  }).join('') || '<tr><td colspan="6" class="empty">No sessions yet</td></tr>';
+    const done = x.digested_seq >= x.last_seq ? t("yes") : x.digested_seq >= 0 ? t("partly") : t("no");
+    return `<tr class="clickable" data-session="${esc(x.id)}"><td><span class="badge">${esc(x.source)}</span></td><td><button class="session-expander" type="button" aria-expanded="${state.openSession === x.id}" aria-controls="sessionDetail" aria-label="${esc(tr('Toggle session details', '展开或折叠会话详情'))}"><span aria-hidden="true">${state.openSession === x.id ? '▾' : '▸'}</span></button>${esc(x.title || x.id)}</td><td>${esc(x.project || '—')}</td><td>${x.event_count || 0}</td><td>${done}</td><td>${ago(x.updated_at)}</td></tr>`;
+  }).join('') || `<tr><td colspan="6" class="empty">${t("No sessions yet")}</td></tr>`;
 
-  $('#memoryTotal').textContent = mm.length + ' memories';
+  $('#sessions').append(sessionDetail);
+  mountSessionDetail();
+
+  $('#memoryTotal').textContent = tr(mm.length + ' memories', mm.length + ' 条记忆');
   const open = new Set($$('#memoryList .mrow').filter(r => r.querySelector('.slot').innerHTML).map(r => r.dataset.id));
-  if (!document.activeElement?.classList.contains('edit')) {
-    $('#memoryList').innerHTML = mm.map(x => memoryRow(x, true)).join('') || '<div class="empty">No memories here</div>';
+  if (!$('#memoryList .edit')) {
+    $('#memoryList').innerHTML = mm.map(x => memoryRow(x, true)).join('') || `<div class="empty">${t("No memories here")}</div>`;
     open.forEach(id => showDetail(id));
   }
   $('#proposalBox').hidden = !state.proposals.length;
   $('#proposalList').innerHTML = state.proposals.map(p => {
     const pl = JSON.parse(p.payload);
-    return `<div class="mrow proposal" data-proposal="${p.id}"><div class="mhead"><span class="badge amber">${esc(p.op)}</span><span class="badge violet">${esc(p.scope)}</span><div class="rowtitle">${esc(p.title)}</div><div class="rowactions"><button class="btn mini" data-accept="1">Accept</button><button class="btn mini" data-accept="0">Reject</button></div></div>
-      <div class="rowmeta">Now: ${esc(p.content)}</div><div class="rowbody">${p.op === 'retire' ? 'Retire: ' + esc(pl.reason || '') : 'Proposed: ' + esc(pl.content)}</div><div class="rowmeta">${esc(p.reason)} · evidence: ${esc((pl.evidence || []).map(e => e.quote).join(' / '))}</div></div>`;
+    return `<div class="mrow proposal" data-proposal="${p.id}"><div class="mhead"><span class="badge amber">${esc(p.op)}</span><span class="badge violet">${esc(p.scope)}</span><div class="rowtitle">${esc(p.title)}</div><div class="rowactions"><button class="btn mini" data-accept="1">${t("Accept")}</button><button class="btn mini" data-accept="0">${t("Reject")}</button></div></div>
+      <div class="rowmeta">${tr("Now: ", "当前：")}${esc(p.content)}</div><div class="rowbody">${p.op === 'retire' ? tr('Retire: ', '停用：') + esc(pl.reason || '') : tr('Proposed: ', '建议：') + esc(pl.content)}</div><div class="rowmeta">${esc(p.reason)} · ${tr("evidence", "证据")}: ${esc((pl.evidence || []).map(e => e.quote).join(' / '))}</div></div>`;
   }).join('');
 
-  $('#sourceList').innerHTML = Object.entries(c.sources).map(([k, v]) => `<div class="source-card"><div><div class="rowtitle"><span class="badge">${esc(v.kind || 'jsonl')}</span>　${esc(k)}</div><div class="rowmeta">${esc(v.path || v.command || '')}</div></div><div class="rowactions" style="align-items:center"><button class="btn mini" data-edit="${esc(k)}">Edit</button><button class="switch ${v.enabled ? 'on' : ''}" data-toggle="${esc(k)}"><span></span></button></div></div>`).join('') || '<div class="empty">No sources</div>';
+  $('#sourceList').innerHTML = Object.entries(c.sources).map(([k, v]) => `<div class="source-card"><div><div class="rowtitle"><span class="badge">${esc(v.kind || 'jsonl')}</span>　${esc(k)}</div><div class="rowmeta">${esc(v.path || v.command || '')}</div></div><div class="rowactions" style="align-items:center"><button class="btn mini" data-edit="${esc(k)}">${t("Edit")}</button><button class="switch ${v.enabled ? 'on' : ''}" data-toggle="${esc(k)}"><span></span></button></div></div>`).join('') || `<div class="empty">${t("No sources")}</div>`;
 }
 
 async function showDetail(id) {
   const row = $(`#memoryList .mrow[data-id="${id}"]`); if (!row) return;
   const d = await api('/api/memory?id=' + id), content = v => { try { return JSON.parse(v).content; } catch { return ''; } };
-  row.querySelector('.slot').innerHTML = `<div class="detail"><h4>Evidence</h4>${d.evidence.map(e => `<div class="line">${e.verified ? '✓' : '·'} 「${esc(e.quote)}」 <span class="sub">${esc(e.source_kind)} ${esc(e.ref)}${e.from_seq != null ? ` #${e.from_seq}–${e.to_seq}` : ''} · ${esc(e.op)} · ${ago(e.observed_at)}</span></div>`).join('') || '<div class="line">none</div>'}
-    <h4>History</h4>${d.versions.map(v => `<div class="line"><b>${esc(v.op)}</b> by ${esc(v.actor)} · ${ago(v.created_at)}${v.note ? ' · ' + esc(v.note) : ''}${v.before && content(v.before) !== content(v.after) ? `<div class="sub">${esc(content(v.before))} → ${esc(content(v.after))}</div>` : ''}</div>`).join('')}</div>`;
+  row.querySelector('.slot').innerHTML = `<div class="detail"><h4>${t("Evidence")}</h4>${d.evidence.map(e => `<div class="line">${e.verified ? '✓' : '·'} 「${esc(e.quote)}」 <span class="sub">${esc(e.source_kind)} ${esc(e.ref)}${e.from_seq != null ? ` #${e.from_seq}–${e.to_seq}` : ''} · ${esc(e.op)} · ${ago(e.observed_at)}</span></div>`).join('') || `<div class="line">${t("none")}</div>`}
+    <h4>${t("History")}</h4>${d.versions.map(v => `<div class="line"><b>${esc(v.op)}</b> ${tr("by", "操作人：")} ${esc(v.actor)} · ${ago(v.created_at)}${v.note ? ' · ' + esc(v.note) : ''}${v.before && content(v.before) !== content(v.after) ? `<div class="sub">${esc(content(v.before))} → ${esc(content(v.after))}</div>` : ''}</div>`).join('')}</div>`;
 }
 
 function fillSettings() {
+  $$('[data-default-prompt]').forEach(el => {
+    el.textContent = state.status.default_prompts?.[el.dataset.defaultPrompt] || '';
+  });
   const c = state.status.config, f = $('#settingsForm');
   for (const el of f.elements) {
     if (!el.name) continue;
     const [a, b] = el.name.split('.');
     if (a === 'json') el.value = JSON.stringify(c[b], null, 2);
     else if (el.type === 'checkbox') el.checked = !!c[a];
-    else el.value = b ? c[a][b] : c[a];
+    else el.value = (b ? c[a]?.[b] : c[a]) ?? '';
   }
 }
 
+let sessionRequest = 0;
+function mountSessionDetail() {
+  const detail = $('#sessionDetail');
+  $$('#sessionTable .session-detail-row').forEach(row => { detail.remove(); row.remove(); });
+  const rows = $$('#sessionTable [data-session]');
+  rows.forEach(row => {
+    const expanded = row.dataset.session === state.openSession;
+    row.classList.toggle('expanded', expanded);
+    row.querySelector('.session-expander').setAttribute('aria-expanded', String(expanded));
+    row.querySelector('.session-expander span').textContent = expanded ? '▾' : '▸';
+  });
+  const row = rows.find(row => row.dataset.session === state.openSession);
+  if (!row) {
+    detail.hidden = true;
+    $('#sessions').append(detail);
+    state.openSession = null;
+    return;
+  }
+  const container = document.createElement('tr');
+  container.className = 'session-detail-row';
+  const cell = document.createElement('td');
+  cell.colSpan = 6;
+  cell.append(detail);
+  container.append(cell);
+  row.after(container);
+  detail.hidden = false;
+}
+function closeSession() {
+  ++sessionRequest;
+  state.openSession = null;
+  mountSessionDetail();
+}
 async function openSession(id) {
-  const s = state.sessions.find(x => x.id === id), d = await api('/api/session?id=' + encodeURIComponent(id));
+  const request = ++sessionRequest;
   state.openSession = id;
-  $('#detailTitle').textContent = `${s ? s.title : id} · ${d.events.length} events`;
-  $('#detailDigests').innerHTML = d.digests.map(g => `<div class="row"><span class="badge violet">digest #${g.from_seq}–${g.to_seq}</span><div class="rowmain"><div class="rowbody">${esc(g.body)}</div></div><span class="sub">${g.consumed_at ? 'merged' : 'pending'}</span></div>`).join('');
-  $('#detailEvents').innerHTML = d.events.map(e => `<div class="event ${esc(e.kind)}"><span class="badge">${esc(e.kind === 'message' ? e.role : e.kind.replace('_', ' '))}</span><div class="rowbody">${esc(e.body)}</div><span class="sub">${esc((e.ts || '').slice(5, 16).replace('T', ' '))}</span></div>`).join('') || '<div class="empty">No events</div>';
+  $('#detailTitle').textContent = tr('Loading session…', '正在加载会话…');
+  $('#detailDigests').textContent = '';
+  $('#detailEvents').textContent = '';
+  mountSessionDetail();
+  let d;
+  try { d = await api('/api/session?id=' + encodeURIComponent(id)); }
+  catch (error) { if (request === sessionRequest) { closeSession(); toast(error.message); } return; }
+  if (request !== sessionRequest || state.openSession !== id) return;
+  const s = state.sessions.find(x => x.id === id);
+  $('#detailTitle').textContent = `${s ? s.title : id} · ${d.events.length} ${tr("events", "个事件")}`;
+  $('#detailDigests').innerHTML = d.digests.map(g => `<div class="row"><span class="badge violet">${tr("digest", "摘要")} #${g.from_seq}–${g.to_seq}</span><div class="rowmain"><div class="rowbody">${esc(g.body)}</div></div><span class="sub">${t(g.consumed_at ? 'merged' : 'pending')}</span></div>`).join('');
+  $('#detailEvents').innerHTML = d.events.map(e => `<div class="event ${esc(e.kind)}"><span class="badge">${esc(e.kind === 'message' ? e.role : e.kind.replace('_', ' '))}</span><div class="rowbody">${esc(e.body)}</div><span class="sub">${esc((e.ts || '').slice(5, 16).replace('T', ' '))}</span></div>`).join('') || `<div class="empty">${t("No events")}</div>`;
   $('#sessionDetail').hidden = false;
-  $('#sessionDetail').scrollIntoView({behavior: 'smooth'});
+
 }
 
 function openEditor(name) {
   const spec = name ? state.status.config.sources[name] : {kind: 'jsonl', enabled: true, path: ''}, f = $('#sourceForm');
   state.editing = name;
   f.sourceName.value = name || ''; f.kind.value = spec.kind || 'jsonl'; f.path.value = spec.path || ''; f.command.value = spec.command || ''; f.enabled.checked = !!spec.enabled;
-  $('#mapFields').innerHTML = MAP_FIELDS.map(k => `<div class="field"><label>${k}</label><input name="map.${k}" value="${esc((spec.map || {})[k] || '')}" placeholder="default"></div>`).join('');
+  $('#mapFields').innerHTML = MAP_FIELDS.map(k => `<div class="field"><label>${esc(tr(k, {session:"会话",ts:"时间戳",role:"角色",content:"内容",cwd:"工作目录",title:"标题",records:"记录列表"}[k]))}</label><input name="map.${k}" value="${esc((spec.map || {})[k] || '')}" placeholder="${tr("default", "默认")}"></div>`).join('');
   $('#deleteSource').hidden = !name;
   syncEditor();
   $('#sourceEditor').hidden = false;
@@ -217,14 +478,16 @@ $$('.nav button').forEach(b => b.onclick = () => go(b.dataset.page));
 $$('[data-go]').forEach(b => b.onclick = () => go(b.dataset.go));
 
 $('#refresh').onclick = async () => {
-  toast('Scanning…', true);
+  toast(t("Scanning\u2026"), true);
   const r = await api('/api/run', {});
   await load();
-  toast(`Indexed ${r.events} new events from ${r.files} changed files, ${r.imports} agent memories` + (r.errors.length ? ` · ${r.errors.length} errors: ${r.errors[0]}` : ''));
+  if (r.unchanged) return toast(tr('No source changes · scan skipped', '来源无变化 · 已跳过扫描'));
+  toast(tr(`Indexed ${r.events} new events from ${r.files} changed files, ${r.imports} agent memories`, `已从 ${r.files} 个变更文件索引 ${r.events} 个新事件、${r.imports} 条智能体记忆`) + (r.errors.length ? tr(` · ${r.errors.length} errors: ${r.errors[0]}`, ` · ${r.errors.length} 个错误：${r.errors[0]}`) : ''));
 };
 $('#runMemory').onclick = async () => {
   const r = await api('/api/memory/run', {});
-  toast(r.started ? 'Updating memory in the background…' : 'Memory update already running');
+  toast(r.started ? t("Updating memory in the background\u2026") : r.reason === 'unchanged'
+    ? tr('No new input · memory update skipped', '没有新增输入 · 已跳过记忆更新') : t("Memory update already running"));
   await load();
 };
 
@@ -232,14 +495,14 @@ let searchTimer;
 const debounced = () => { clearTimeout(searchTimer); searchTimer = setTimeout(load, 250); };
 $('#sessionSearch').oninput = debounced;
 $('#memorySearch').oninput = debounced;
-$('#sessionTable').onclick = e => { const r = e.target.closest('[data-session]'); if (r) openSession(r.dataset.session); };
-$('#closeDetail').onclick = () => { $('#sessionDetail').hidden = true; state.openSession = null; };
+$('#sessionTable').onclick = e => { const r = e.target.closest('[data-session]'); if (r) state.openSession === r.dataset.session ? closeSession() : openSession(r.dataset.session); };
+$('#closeDetail').onclick = closeSession;
 $('#deleteSession').onclick = async () => {
-  if (!state.openSession || !confirm('Delete this session from the index, together with its digests and evidence? It will not be indexed again.')) return;
+  if (!state.openSession || !confirm(t("Delete this session from the index, together with its digests and evidence? It will not be indexed again."))) return;
   const r = await api('/api/session/delete', {id: state.openSession});
-  $('#sessionDetail').hidden = true;
+  closeSession();
   await load();
-  toast('Session deleted' + (r.review ? ` · ${r.review} memories need review` : ''));
+  toast(t("Session deleted") + (r.review ? tr(` · ${r.review} memories need review`, ` · ${r.review} 条记忆待审核`) : ''));
 };
 
 $('#memoryStatus').onchange = e => { state.memoryStatus = e.target.value; load(); };
@@ -249,11 +512,11 @@ $('#memoryList').onclick = async e => {
   if (act === 'detail') { const slot = row.querySelector('.slot'); return slot.innerHTML ? (slot.innerHTML = '') : showDetail(id); }
   if (act === 'edit') {
     const m = state.memories.find(x => x.id === id);
-    row.querySelector('.slot').innerHTML = `<input class="search edit" style="width:100%;margin-top:8px" value="${esc(m.title)}"><textarea class="edit">${esc(m.content)}</textarea><div class="rowactions" style="margin-top:6px"><button class="btn mini primary" data-act="save">Save</button><button class="btn mini" data-act="cancel">Cancel</button></div>`;
+    row.querySelector('.slot').innerHTML = `<input class="search edit" style="width:100%;margin-top:8px" value="${esc(m.title)}"><textarea class="edit">${esc(m.content)}</textarea><div class="rowactions" style="margin-top:6px"><button class="btn mini primary" data-act="save">${t("Save")}</button><button class="btn mini" data-act="cancel">${t("Cancel")}</button></div>`;
     return row.querySelector('textarea').focus();
   }
   if (act === 'cancel') return (row.querySelector('.slot').innerHTML = '');
-  if (act === 'delete' && !confirm('Delete this memory with its evidence and history?')) return;
+  if (act === 'delete' && !confirm(t("Delete this memory with its evidence and history?"))) return;
   const body = act === 'save' ? {id, action: 'edit', title: row.querySelector('input.edit').value, content: row.querySelector('textarea.edit').value} : {id, action: act};
   await api('/api/memory/action', body);
   row.querySelector('.slot').innerHTML = '';
@@ -293,15 +556,24 @@ $('#sourceForm').onsubmit = async e => {
   await api('/api/config', patch);
   $('#sourceEditor').hidden = true;
   await load();
-  toast('Source saved · Run now to index it');
+  toast("Source saved \u00b7 Run now to index it");
 };
 $('#deleteSource').onclick = async () => {
-  if (!state.editing || !confirm(`Remove source "${state.editing}"? Indexed sessions stay until the next rebuild.`)) return;
+  if (!state.editing || !confirm(tr(`Remove source "${state.editing}"? Indexed sessions stay until the next rebuild.`, `确定移除来源“${state.editing}”？已索引的会话将保留到下次重建。`))) return;
   await api('/api/config', {sources: {[state.editing]: null}});
   $('#sourceEditor').hidden = true;
   load();
 };
 
+$$('[data-agent-preset]').forEach(button => button.onclick = () => {
+  const command = button.dataset.agentPreset === 'codex'
+    ? 'codex exec --skip-git-repo-check --ephemeral --sandbox read-only --color never -'
+    : 'claude -p --output-format json --tools "" --no-session-persistence';
+  const form = $('#settingsForm');
+  form.elements.namedItem('memory_agent_command').value = command;
+  form.elements.namedItem('digest_agent_command').value = '';
+  state.settingsDirty = true;
+});
 $('#settingsForm').oninput = () => state.settingsDirty = true;
 $('#settingsForm').onsubmit = async e => {
   e.preventDefault();
@@ -314,21 +586,30 @@ $('#settingsForm').onsubmit = async e => {
       else if (el.type === 'checkbox') patch[a] = el.checked;
       else { const v = el.type === 'number' ? +el.value : el.value.trim(); if (b) patch[a][b] = v; else patch[a] = v; }
     }
-  } catch (err) { return toast('Invalid JSON: ' + err.message); }
+  } catch (err) { return toast(t('Invalid JSON: ') + err.message); }
   await api('/api/config', patch);
   state.settingsDirty = false;
   await load();
-  toast('Saved');
+  toast(t("Saved"));
 };
 $('#reindex').onclick = async () => {
-  if (!confirm('Re-read all sources with the current trimming settings? Memories and digest progress are kept.')) return;
-  toast('Rebuilding index…', true);
+  if (!confirm(t("Re-read all sources with the current trimming settings? Memories and digest progress are kept."))) return;
+  toast(t("Rebuilding index\u2026"), true);
   const r = await api('/api/reindex', {});
   await load();
-  toast(`Rebuilt · ${r.events} events from ${r.files} files` + (r.errors.length ? ` · ${r.errors.length} errors` : ''));
+  toast(tr(`Rebuilt · ${r.events} events from ${r.files} files`, `已重建 · ${r.files} 个文件、${r.events} 个事件`) + (r.errors.length ? tr(` · ${r.errors.length} errors`, ` · ${r.errors.length} 个错误`) : ''));
 };
 
-load().catch(e => toast('Failed to load: ' + e.message));
+$('#languageToggle').onchange = e => {
+  language = e.target.checked ? 'zh' : 'en';
+  try { localStorage.setItem('memory-hub-language', language); } catch {}
+  applyLanguage();
+  if (state.status) render();
+  if (state.openSession) openSession(state.openSession);
+};
+applyLanguage();
+load().catch(e => toast(t('Failed to load: ') + e.message));
 setInterval(() => load().catch(() => {}), 30000);
+setInterval(() => { if (state.status?.job.running) renderProgress(); }, 1000);
 setInterval(() => { if (state.status?.job.running) load().catch(() => {}); }, 2000);
 </script></body></html>

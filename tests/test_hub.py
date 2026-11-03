@@ -8,6 +8,7 @@ import tempfile
 import textwrap
 import threading
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 TMP = Path(tempfile.mkdtemp(prefix="amh-test-"))
@@ -115,6 +116,23 @@ class TrimTest(unittest.TestCase):
 
 
 class ScanTest(Base):
+    def test_unchanged_sources_skip_content_scan(self):
+        f = self.src / "s.jsonl"
+        f.write_text(jl(claude("user", "hello")))
+        self.use_sources(claude={"kind": "claude", "enabled": True, "path": str(self.src)})
+        self.assertFalse(store.scan()["unchanged"])
+        with patch.object(store, "scan_source", wraps=store.scan_source) as reader:
+            self.assertTrue(store.scan()["unchanged"])
+            reader.assert_not_called()
+            f.write_text(jl(claude("user", "changed")))
+            self.assertFalse(store.scan()["unchanged"])
+            self.assertEqual(reader.call_count, 1)
+            self.assertFalse(store.scan(reindex=True)["unchanged"])
+            self.assertEqual(reader.call_count, 2)
+        store.update_config({"trim": {"message_chars": 250}})
+        self.assertFalse(store.scan()["unchanged"])
+
+
     def test_incremental_jsonl(self):
         f = self.src / "proj" / "s1.jsonl"
         f.parent.mkdir()

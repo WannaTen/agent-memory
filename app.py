@@ -73,6 +73,8 @@ def status(c):
         "digests": [dict(r) for r in c.execute("""SELECT d.id, d.session_id, d.project, d.body, d.ts_end, s.title FROM digests d
                                                   LEFT JOIN sessions s ON s.id=d.session_id ORDER BY d.id DESC LIMIT 5""")],
         "config": cfg,
+        "default_prompts": {stage: getattr(pipeline, stage.upper() + "_PROMPT")
+                            for stage in ("digest", "consolidate", "compact", "rollup")},
     }
 
 
@@ -165,7 +167,9 @@ class Handler(BaseHTTPRequestHandler):
             "/api/run": lambda: scan(),
             "/api/reindex": lambda: scan(reindex=True),
             "/api/config": lambda: update_config(body),
-            "/api/memory/run": lambda: {"started": pipeline.start_pipeline("manual")},
+            "/api/memory/run": lambda: ({"started": False, "reason": "running"} if pipeline.JOB["running"] else
+                                        {"started": pipeline.start_pipeline("manual")} if pipeline.has_pending_work() else
+                                        {"started": False, "reason": "unchanged"}),
             "/api/memory/action": lambda: with_conn(lambda c: mem.user_action(c, body.get("id"), body.get("action"), body.get("title"),
                                                                               body.get("content")) or {"ok": True}, commit=True),
             "/api/proposal": lambda: with_conn(lambda c: mem.resolve_proposal(c, body.get("id"), bool(body.get("accept"))) or {"ok": True},
@@ -186,7 +190,7 @@ def scan_loop():
         try:
             scan()
             cfg = config()
-            if cfg["auto_memory"] and cfg["memory_agent_command"].strip():
+            if cfg["auto_memory"] and cfg["memory_agent_command"].strip() and pipeline.has_pending_work(cfg, "auto"):
                 pipeline.run_pipeline("auto")
             else:
                 pipeline.lifecycle()

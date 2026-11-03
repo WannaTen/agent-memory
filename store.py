@@ -47,6 +47,10 @@ DEFAULT = {
     "auto_memory": False,
     "digest_agent_command": "",  # cheaper model for session digests; empty = memory_agent_command
     "memory_agent_command": "",
+    "digest_instructions": "",
+    "consolidate_instructions": "",
+    "compact_instructions": "",
+    "rollup_instructions": "",
     "memory_agent_timeout_seconds": 300,
     "summarize_since_days": 14,
     "trim": dict(TRIM_DEFAULT),
@@ -68,6 +72,7 @@ INT_TRIM = [("message_chars", 200), ("tool_call_chars", 0), ("tool_error_chars",
 NESTED = ("trim", "pipeline", "memory_policies", "sources")
 
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS source_snapshots(source TEXT PRIMARY KEY, fingerprint TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY, source TEXT, source_path TEXT, project TEXT, cwd TEXT, title TEXT,
   started_at TEXT, updated_at TEXT, event_count INTEGER DEFAULT 0, last_seq INTEGER DEFAULT -1, digested_seq INTEGER DEFAULT -1);
 CREATE TABLE IF NOT EXISTS events(id TEXT PRIMARY KEY, session_id TEXT, seq INTEGER, sub INTEGER, ts TEXT, role TEXT, kind TEXT, body TEXT);
@@ -119,7 +124,8 @@ def _ints(raw, defaults: dict, lo: int = 0) -> dict:
 def normalize(raw: dict) -> dict:
     cfg = json.loads(json.dumps(DEFAULT))
     cfg.update({k: v for k, v in raw.items() if k in DEFAULT and k not in NESTED})
-    for k in ("memory_agent_command", "digest_agent_command"):
+    for k in ("memory_agent_command", "digest_agent_command", "digest_instructions",
+              "consolidate_instructions", "compact_instructions", "rollup_instructions"):
         cfg[k] = str(cfg[k] or "")
     cfg["auto_memory"] = bool(cfg["auto_memory"])
     for k, lo in INT_SETTINGS:
@@ -504,24 +510,60 @@ def scan_source(c, name, spec, trim, stats):
             stats["errors"].append(f"{name}: {p.name}: {e}")
 
 
+def source_fingerprint(spec, trim):
+    """Cheap metadata check; commands must run because their output has no file clock."""
+    kind = spec.get("kind", "jsonl")
+    if kind == "command":
+        return None
+    raw = str(spec.get("path") or "").strip()
+    if not raw:
+        return None
+    root = Path(os.path.expanduser(raw))
+    if kind == "claude-memory":
+        paths = sorted(p for p in root.glob("*/memory/*.md") if p.name != "MEMORY.md")
+    elif kind == "codex-memory":
+        paths = [root / "MEMORY.md" if root.is_dir() else root]
+    elif kind == "devin":
+        paths = [root, Path(str(root) + "-wal")]
+    else:
+        paths = source_files(root, "*.json" if kind == "json" else "*.jsonl")
+    files = []
+    for path in paths:
+        try:
+            st = path.stat()
+        except FileNotFoundError:
+            continue
+        files.append((str(path), st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns))
+    return hashlib.sha256(json.dumps([spec, trim, files], sort_keys=True).encode()).hexdigest()
+
+
 def scan(reindex: bool = False) -> dict:
     """Index new content from every enabled source. reindex drops events and cursors first
     (e.g. after changing trim settings) but keeps sessions' digest progress."""
     with SCAN_LOCK:
         cfg = config()
-        stats = {"sources": 0, "files": 0, "events": 0, "skipped": 0, "imports": 0, "errors": []}
+        stats = {"sources": 0, "files": 0, "events": 0, "skipped": 0, "imports": 0, "unchanged_sources": 0, "errors": []}
         c = conn()
         try:
             if reindex:
                 c.execute("DELETE FROM events")
                 c.execute("DELETE FROM cursors")
+                c.execute("DELETE FROM source_snapshots")
             ordered = sorted(cfg["sources"].items(), key=lambda kv: kv[1].get("kind") in IMPORT_KINDS)
             for name, spec in ordered:
                 if not spec.get("enabled"):
                     continue
                 stats["sources"] += 1
                 try:
+                    fingerprint = source_fingerprint(spec, cfg["trim"])
+                    previous = c.execute("SELECT fingerprint FROM source_snapshots WHERE source=?", (name,)).fetchone()
+                    if not reindex and fingerprint is not None and previous and previous[0] == fingerprint:
+                        stats["unchanged_sources"] += 1
+                        continue
+                    errors_before = len(stats["errors"])
                     scan_source(c, name, spec, cfg["trim"], stats)
+                    if fingerprint is not None and len(stats["errors"]) == errors_before:
+                        c.execute("INSERT OR REPLACE INTO source_snapshots VALUES(?,?)", (name, fingerprint))
                 except Exception as e:
                     stats["errors"].append(f"{name}: {e}")
                 c.commit()
@@ -530,4 +572,5 @@ def scan(reindex: bool = False) -> dict:
                 c.commit()
         finally:
             c.close()
+        stats["unchanged"] = stats["sources"] == stats["unchanged_sources"] and not stats["errors"]
         return stats
