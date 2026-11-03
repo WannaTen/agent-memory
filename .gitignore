@@ -1,0 +1,5 @@
+# Local index, memories and config: personal data, never commit
+data/
+__pycache__/
+*.pyc
+.DS_Store

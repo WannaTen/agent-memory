@@ -1,0 +1,334 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Agent Memory Hub</title>
+<style>
+:root{--bg:#0b1020;--panel:#121a2b;--panel2:#172238;--line:#25324a;--text:#edf4ff;--muted:#8ea1be;--blue:#7dd3fc;--violet:#c4b5fd;--green:#5ee3a4;--amber:#f4c56b;--red:#fb7185}*{box-sizing:border-box}body{margin:0;background:radial-gradient(900px 500px at 70% -10%,#1d2851 0%,transparent 60%),var(--bg);color:var(--text);font:13px/1.5 Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}button,input,textarea,select{font:inherit;color:inherit}button{cursor:pointer;border:0}.app{display:flex;min-height:100vh}.side{width:214px;padding:24px 14px;border-right:1px solid var(--line);background:rgba(8,13,27,.76);display:flex;flex-direction:column;gap:24px}.brand{padding:0 12px;font-size:16px;font-weight:700;letter-spacing:-.03em}.brand i{display:inline-block;width:8px;height:8px;border-radius:99px;background:var(--blue);box-shadow:0 0 18px var(--blue);margin-right:8px}.nav{display:grid;gap:5px}.nav button{background:none;color:var(--muted);text-align:left;padding:10px 12px;border-radius:9px}.nav button:hover,.nav button.active{background:#1a2942;color:var(--text)}.sidefoot{margin-top:auto;color:var(--muted);padding:0 12px;font-size:11px}.main{flex:1;padding:22px 30px;max-width:1500px;margin:auto;width:100%}.top{display:flex;align-items:center;justify-content:space-between;margin-bottom:25px}.status{display:flex;gap:9px;align-items:center;color:var(--muted)}.dot{width:8px;height:8px;border-radius:50%;background:var(--green);box-shadow:0 0 14px var(--green)}.actions{display:flex;gap:8px}.btn{background:#1c2d4a;padding:9px 13px;border-radius:8px;color:var(--text)}.btn.primary{background:var(--blue);color:#06111f;font-weight:700}.btn:hover{filter:brightness(1.12)}h1{font-size:26px;letter-spacing:-.04em;margin:0 0 4px}.sub{color:var(--muted)}.grid{display:grid;grid-template-columns:1.35fr 1fr 1fr;gap:14px}.card{background:linear-gradient(145deg,rgba(22,34,56,.94),rgba(15,23,40,.94));border:1px solid var(--line);border-radius:12px;padding:18px;min-height:145px}.card h3{margin:0 0 18px;font-size:12px;color:var(--muted);font-weight:600;text-transform:uppercase;letter-spacing:.09em}.big{font-size:34px;font-weight:700;letter-spacing:-.05em}.metricrow{display:flex;gap:20px}.metric small{color:var(--muted);display:block;margin-top:2px}.source-row{display:flex;gap:8px;flex-wrap:wrap;margin-top:17px}.pill{padding:5px 9px;border-radius:99px;background:#1c2d4a;color:#b9c9e2;font-size:11px}.pill.ok{color:#9af4c6}.pill.blue{color:var(--blue)}.pill.violet{color:var(--violet)}.two{display:grid;grid-template-columns:1.25fr 1fr;gap:14px;margin-top:14px}.section{background:rgba(16,25,43,.76);border:1px solid var(--line);border-radius:12px;overflow:hidden}.sectionhead{display:flex;align-items:center;justify-content:space-between;padding:16px 18px;border-bottom:1px solid var(--line)}.sectionhead h2{font-size:14px;margin:0}.list{padding:4px 0}.row{display:flex;align-items:center;gap:12px;padding:13px 18px;border-bottom:1px solid rgba(37,50,74,.56)}.row:last-child{border-bottom:0}.rowmain{flex:1;min-width:0}.rowtitle{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.rowmeta{color:var(--muted);font-size:11px;margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.badge{border-radius:6px;padding:3px 6px;font-size:10px;background:#1d2c46;color:var(--blue)}.empty{padding:35px 18px;text-align:center;color:var(--muted)}.page{display:none}.page.active{display:block}.toolbar{display:flex;align-items:center;gap:8px;margin:18px 0}.search{background:#111a2d;border:1px solid var(--line);padding:9px 11px;border-radius:8px;min-width:260px;outline:none}.table{width:100%;border-collapse:collapse}.table th,.table td{text-align:left;padding:12px 15px;border-bottom:1px solid var(--line)}.table th{font-size:11px;color:var(--muted);font-weight:500}.form{display:grid;gap:15px;max-width:720px}.field{display:grid;gap:6px}.field label{color:var(--muted);font-size:11px}.field input,.field select,.field textarea{background:#0e1728;border:1px solid var(--line);padding:10px;border-radius:8px;outline:none}.field textarea{min-height:90px;resize:vertical}.source-card{display:grid;grid-template-columns:1fr auto;gap:12px;padding:17px 18px;border-bottom:1px solid var(--line)}.source-card:last-child{border-bottom:0}.switch{width:34px;height:20px;border-radius:99px;background:#263651;padding:3px}.switch span{display:block;background:#7890b4;width:14px;height:14px;border-radius:50%;transition:.2s}.switch.on{background:#236b62}.switch.on span{transform:translateX(14px);background:var(--green)}.notice{position:fixed;right:24px;bottom:24px;background:#1d2a42;border:1px solid var(--line);padding:11px 14px;border-radius:8px;display:none}.notice.show{display:block}@media(max-width:900px){.side{width:70px}.brand{font-size:0}.brand i{margin:0}.nav button{font-size:0;text-align:center}.nav button:first-letter{font-size:16px}.main{padding:18px}.grid,.two{grid-template-columns:1fr}}
+[hidden]{display:none!important}a.btn{text-decoration:none;display:inline-block}.btn:disabled{opacity:.55;cursor:wait}.mini{padding:5px 9px;font-size:11px}.clickable{cursor:pointer}.clickable:hover td{background:#16233a}
+.prose{padding:16px 18px;white-space:pre-wrap;color:#cfdcf0}.rowbody{color:#c7d4ea;font-size:12px;margin-top:4px;white-space:pre-wrap;word-break:break-word}.rowactions{display:flex;gap:6px;flex-shrink:0}
+.event{display:flex;gap:12px;align-items:flex-start;padding:9px 18px;border-bottom:1px solid rgba(37,50,74,.56)}.event .rowbody{flex:1;margin:0}.event.tool_call .rowbody,.event.tool_error .rowbody{font:11px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--muted)}.event.tool_error .rowbody{color:var(--red)}.event .badge{min-width:64px;text-align:center}
+.badge.violet{color:var(--violet)}.badge.amber{color:var(--amber)}.badge.red{color:var(--red)}.badge.green{color:var(--green)}
+.hint{color:var(--muted);font-size:11px}.cols{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}.formhead{margin:10px 0 0;font-size:12px;color:var(--muted);font-weight:600;text-transform:uppercase;letter-spacing:.09em}.check{display:flex;gap:8px;align-items:center;color:var(--muted)}select.search{min-width:0}
+.mrow{display:block;padding:13px 18px;border-bottom:1px solid rgba(37,50,74,.56)}.mrow:last-child{border-bottom:0}.mhead{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.mhead .rowtitle{flex:1;min-width:200px}
+.detail{margin-top:10px;padding:10px 12px;background:#0e1728;border:1px solid var(--line);border-radius:8px;font-size:12px}.detail h4{margin:8px 0 6px;font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.08em}.detail .line{padding:4px 0;border-bottom:1px dashed rgba(37,50,74,.7);color:#c7d4ea}.detail .line:last-child{border-bottom:0}
+textarea.edit{width:100%;min-height:70px;margin-top:8px;background:#0e1728;border:1px solid var(--line);border-radius:8px;padding:8px;outline:none;color:inherit;font:inherit}.proposal{border-left:3px solid var(--amber)}.jsonarea{min-height:150px!important;font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace}
+</style></head>
+<body><div class="app"><aside class="side"><div class="brand"><i></i>Memory Hub</div><nav class="nav"><button class="active" data-page="overview">◈　Overview</button><button data-page="sessions">▣　Sessions</button><button data-page="memory">✦　Memory</button><button data-page="sources">◌　Sources</button><button data-page="settings">⚙　Settings</button></nav><div class="sidefoot">local · read only intake</div></aside><main class="main"><header class="top"><div><div class="status"><span class="dot"></span><span id="jobState">Watching</span><span id="lastSync"></span></div></div><div class="actions"><button class="btn" id="refresh">Run now</button><button class="btn primary" id="runMemory">Update memory</button></div></header>
+
+<section id="overview" class="page active"><h1>Work memory</h1><div class="sub">Your agent work, one durable thread.</div>
+<div class="grid" style="margin-top:22px">
+<div class="card"><h3>Live intake</h3><div class="metricrow"><div class="metric"><div class="big" id="sessionCount">0</div><small>sessions</small></div><div class="metric"><div class="big" id="eventCount">0</div><small>trimmed events</small></div><div class="metric"><div class="big" id="importCount">0</div><small>agent memories</small></div></div><div class="source-row" id="sourcePills"></div></div>
+<div class="card"><h3>Memory</h3><div class="metricrow"><div class="metric"><div class="big" id="memoryCount">0</div><small>active</small></div><div class="metric"><div class="big" id="staleCount">0</div><small>stale</small></div></div><div class="source-row" id="attentionPills"></div></div>
+<div class="card"><h3>Pipeline</h3><div class="metricrow"><div class="metric"><div class="big" id="toDigest">0</div><small>sessions to digest</small></div><div class="metric"><div class="big" id="inputCount">0</div><small>inputs to merge</small></div></div><div class="source-row"><span class="pill blue" id="autoState">manual</span><span class="pill" id="inProgress"></span></div></div>
+</div>
+<div class="two"><div class="section"><div class="sectionhead"><h2>Recent digests</h2><button class="btn" data-go="sessions">Sessions</button></div><div class="list" id="digestList"></div></div><div class="section"><div class="sectionhead"><h2>Memory ledger</h2><button class="btn" data-go="memory">Open</button></div><div class="list" id="ledger"></div></div></div>
+<div class="section" style="margin-top:14px"><div class="sectionhead"><h2>Pipeline runs</h2><span class="sub" id="jobError"></span></div><div class="list" id="batchList"></div></div></section>
+
+<section id="sessions" class="page"><h1>Sessions</h1><div class="toolbar"><input class="search" id="sessionSearch" placeholder="Filter project, source or title"><span class="sub" id="sessionTotal"></span></div>
+<div class="section" id="sessionDetail" style="margin-bottom:14px" hidden><div class="sectionhead"><h2 id="detailTitle"></h2><div class="rowactions"><button class="btn" id="deleteSession">Delete session</button><button class="btn" id="closeDetail">Close</button></div></div><div id="detailDigests"></div><div class="list" id="detailEvents"></div></div>
+<div class="section"><table class="table"><thead><tr><th>Source</th><th>Session</th><th>Project</th><th>Events</th><th>Digested</th><th>Updated</th></tr></thead><tbody id="sessionTable"></tbody></table></div></section>
+
+<section id="memory" class="page"><h1>Memory</h1><div class="toolbar"><input class="search" id="memorySearch" placeholder="Search memory"><select class="search" id="memoryStatus"><option value="active">Active</option><option value="stale">Stale</option><option value="review">Needs review</option><option value="archived">Archived</option><option value="all">All</option></select><a class="btn" href="/api/memories/export" target="_blank">Export Markdown</a><span class="sub" id="memoryTotal"></span></div>
+<div class="section" id="proposalBox" style="margin-bottom:14px" hidden><div class="sectionhead"><h2>Proposed changes</h2><span class="sub">The model may not change pinned, edited or explicitly stated memories on its own</span></div><div class="list" id="proposalList"></div></div>
+<div class="section"><div class="list" id="memoryList"></div></div></section>
+
+<section id="sources" class="page"><h1>Sources</h1><div class="sub">Add any agent with a compatible adapter.</div><div class="section" style="margin-top:22px" id="sourceList"></div><button class="btn primary" style="margin-top:14px" id="addSource">＋ Add source</button>
+<div class="section" style="margin-top:14px;padding:20px" id="sourceEditor" hidden><form class="form" id="sourceForm">
+<div class="field"><label>Name</label><input name="sourceName" required></div>
+<div class="field"><label>Kind</label><select name="kind"><option value="claude">claude · Claude Code JSONL</option><option value="codex">codex · Codex rollout JSONL</option><option value="droid">droid · Factory Droid JSONL</option><option value="devin">devin · Devin CLI SQLite</option><option value="jsonl">jsonl · generic, field mapping</option><option value="json">json · generic, field mapping</option><option value="command">command · run a command, JSON / JSONL / text output</option><option value="claude-memory">claude-memory · Claude Code auto memory</option><option value="codex-memory">codex-memory · Codex memories</option></select></div>
+<div class="field" data-for="path"><label>Path (file or directory)</label><input name="path" placeholder="~/.my-agent/sessions"></div>
+<div class="field" data-for="command"><label>Command</label><input name="command" placeholder="my-agent export --json"></div>
+<div data-for="map"><h3 class="formhead">Field mapping</h3><div class="hint">Dotted paths, "|" separates alternatives. Empty = default. Records whose role is not user/assistant are dropped.</div>
+<div class="cols" style="margin-top:10px" id="mapFields"></div></div>
+<label class="check"><input type="checkbox" name="enabled"> Enabled</label>
+<div class="actions"><button class="btn primary" type="submit">Save source</button><button class="btn" type="button" id="deleteSource">Delete</button><button class="btn" type="button" id="cancelSource">Cancel</button></div>
+</form></div></section>
+
+<section id="settings" class="page"><h1>Settings</h1><div class="section" style="margin-top:22px;padding:20px"><form class="form" id="settingsForm">
+<label class="check"><input type="checkbox" name="auto_memory"> Update memory automatically after each scan (uses your agent quota)</label>
+<div class="field"><label>Memory agent command (merging and compaction)</label><input name="memory_agent_command" placeholder='claude -p --output-format json --tools "" --no-session-persistence'><span class="hint">Gets the prompt on stdin and prints JSON. It runs in data/memory-agent; sessions it records there are not indexed.</span></div>
+<div class="field"><label>Digest agent command (optional, a cheaper model; empty = same as above)</label><input name="digest_agent_command" placeholder='claude -p --output-format json --tools "" --no-session-persistence --model haiku'></div>
+<div class="cols"><div class="field"><label>Scan interval (minutes)</label><input name="scan_interval_minutes" type="number" min="1"></div><div class="field"><label>Agent timeout (seconds)</label><input name="memory_agent_timeout_seconds" type="number" min="10"></div><div class="field"><label>Digest sessions updated within (days, 0 = all)</label><input name="summarize_since_days" type="number" min="0"></div></div>
+<h3 class="formhead">Trimming</h3><div class="hint">Applied while indexing. Tool outputs, reasoning and injected instructions are always dropped. Rebuild the index to apply changes to existing sessions.</div>
+<div class="cols"><div class="field"><label>Message (characters)</label><input name="trim.message_chars" type="number" min="200"></div><div class="field"><label>Tool call stub (0 = drop)</label><input name="trim.tool_call_chars" type="number" min="0"></div><div class="field"><label>Tool error (0 = drop)</label><input name="trim.tool_error_chars" type="number" min="0"></div></div>
+<h3 class="formhead">Memory policies</h3><div class="hint">One entry per kind: singleton, stale_after_days, half_life_days, archive_after_days, max_per_scope. See docs/memory-design.md.</div>
+<div class="field"><textarea class="jsonarea" name="json.memory_policies"></textarea></div>
+<h3 class="formhead">Pipeline thresholds</h3>
+<div class="field"><textarea class="jsonarea" name="json.pipeline"></textarea></div>
+<div class="actions"><button class="btn primary" type="submit">Save settings</button><button class="btn" type="button" id="reindex">Rebuild index</button></div>
+</form></div></section>
+</main></div><div class="notice" id="notice"></div>
+<script>
+const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
+const MAP_FIELDS = ['session', 'ts', 'role', 'content', 'cwd', 'title', 'records'];
+const MAP_KINDS = ['jsonl', 'json', 'command'];
+const STATUS_BADGE = {stale: 'amber', review: 'red', archived: '', superseded: '', merged: '', retired: ''};
+let state = {status: null, sessions: [], memories: [], proposals: [], memoryStatus: 'active', settingsDirty: false, editing: null, openSession: null, wasRunning: false};
+
+function api(path, body) {
+  const opts = body === undefined ? {} : {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)};
+  return fetch(path, opts).then(async r => { const data = await r.json(); if (!r.ok) throw new Error(data.error || r.status); return data; });
+}
+function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c])); }
+function ago(s, short) {
+  if (!s) return '—';
+  const d = new Date(s); if (isNaN(d)) return s;
+  const sec = (d - Date.now()) / 1000, f = new Intl.RelativeTimeFormat('en', {numeric: 'auto', style: short ? 'narrow' : 'long'});
+  for (const [u, n] of [['day', 86400], ['hour', 3600], ['minute', 60]]) if (Math.abs(sec) >= n) return f.format(Math.round(sec / n), u);
+  return 'just now';
+}
+let toastTimer;
+function toast(msg, sticky) {
+  const n = $('#notice'); n.textContent = msg; n.classList.add('show'); clearTimeout(toastTimer);
+  if (!sticky) toastTimer = setTimeout(() => n.classList.remove('show'), 5000);
+}
+function go(page) {
+  $$('.nav button').forEach(b => b.classList.toggle('active', b.dataset.page === page));
+  $$('.page').forEach(p => p.classList.toggle('active', p.id === page));
+}
+function jobSummary(r) {
+  if (!r) return '';
+  const ops = Object.entries(r.ops || {}).filter(([, n]) => n).map(([k, n]) => `${n} ${k}`).join(', ') || 'no changes';
+  return `${r.digests} digests · ${ops}` + (r.proposals ? ` · ${r.proposals} proposals` : '') + (r.rejected ? ` · ${r.rejected} rejected` : '') + (r.merged ? ` · ${r.merged} merged` : '');
+}
+
+async function load() {
+  const q = encodeURIComponent($('#sessionSearch').value.trim()), mq = encodeURIComponent($('#memorySearch').value.trim());
+  const [status, sessions, memories, proposals] = await Promise.all([api('/api/status'), api('/api/sessions?q=' + q),
+    api(`/api/memories?status=${state.memoryStatus}&q=${mq}`), api('/api/proposals')]);
+  Object.assign(state, {status, sessions, memories, proposals});
+  render();
+  if (!state.settingsDirty) fillSettings();
+  const job = status.job;
+  if (state.wasRunning && !job.running) toast(job.error ? 'Memory update failed: ' + job.error : 'Memory updated · ' + jobSummary(job.result));
+  state.wasRunning = job.running;
+}
+
+function memoryRow(x, full) {
+  const badges = [`<span class="badge">${esc(x.kind)}</span>`, `<span class="badge violet">${esc(x.scope)}</span>`];
+  if (x.status !== 'active') badges.push(`<span class="badge ${STATUS_BADGE[x.status] ?? ''}">${esc(x.status)}</span>`);
+  if (x.origin === 'explicit') badges.push('<span class="badge green">explicit</span>');
+  if (x.pinned) badges.push('<span class="badge amber">pinned</span>');
+  const meta = `${x.sources} source${x.sources === 1 ? '' : 's'} · ${Math.round(x.score * 100)}% · confirmed ${ago(x.last_confirmed_at)}`;
+  if (!full) return `<div class="row">${badges[0]}<div class="rowmain"><div class="rowtitle">${esc(x.title)}</div><div class="rowmeta">${esc(x.scope)} · ${esc(meta)}</div></div></div>`;
+  const live = ['active', 'stale'].includes(x.status);
+  const acts = [`<button class="btn mini" data-act="${x.pinned ? 'unpin' : 'pin'}">${x.pinned ? 'Unpin' : 'Pin'}</button>`, '<button class="btn mini" data-act="edit">Edit</button>',
+    x.status === 'review' ? '<button class="btn mini" data-act="keep">Keep</button>' : live ? '<button class="btn mini" data-act="archive">Archive</button>' : '<button class="btn mini" data-act="restore">Restore</button>',
+    '<button class="btn mini" data-act="detail">Details</button>', '<button class="btn mini" data-act="delete">Delete</button>'].join('');
+  return `<div class="mrow" data-id="${x.id}"><div class="mhead">${badges.join('')}<div class="rowtitle">${esc(x.title)}</div><div class="rowactions">${acts}</div></div>
+    <div class="rowbody">${esc(x.content)}</div><div class="rowmeta">${esc(meta)}</div><div class="slot"></div></div>`;
+}
+
+function render() {
+  const {counts, config: c, latest, job, batches, digests} = state.status, ss = state.sessions, mm = state.memories, ms = counts.memories;
+  $('#sessionCount').textContent = counts.sessions;
+  $('#eventCount').textContent = counts.events;
+  $('#importCount').textContent = counts.imports;
+  $('#memoryCount').textContent = ms.active || 0;
+  $('#staleCount').textContent = ms.stale || 0;
+  $('#toDigest').textContent = counts.to_digest;
+  $('#inputCount').textContent = counts.inputs;
+  $('#inProgress').textContent = counts.in_progress ? `${counts.in_progress} in progress` : 'none in progress';
+  $('#autoState').textContent = !c.memory_agent_command ? 'agent not configured' : c.auto_memory ? 'automatic' : 'manual';
+  $('#attentionPills').innerHTML = [[counts.proposals, 'proposals'], [ms.review || 0, 'need review']].filter(([n]) => n)
+    .map(([n, l]) => `<span class="pill" style="color:var(--amber)">${n} ${l}</span>`).join('') || '<span class="pill violet">nothing waiting</span>';
+  $('#jobState').textContent = job.running ? `Updating memory · ${job.step}…` : 'Watching';
+  $('#runMemory').disabled = job.running;
+  $('#jobError').textContent = job.error ? 'Last error: ' + job.error : '';
+  $('#lastSync').textContent = latest ? '· ' + ago(latest) : '';
+  $('#sourcePills').innerHTML = Object.entries(c.sources).map(([k, v]) => `<span class="pill ${v.enabled ? 'ok' : ''}">${esc(k)} ${v.enabled ? '· on' : '· off'}</span>`).join('');
+
+  $('#digestList').innerHTML = digests.map(d => `<div class="row"><span class="badge">${esc(d.project || '—')}</span><div class="rowmain"><div class="rowtitle">${esc(d.title || d.session_id)}</div><div class="rowbody">${esc(d.body)}</div></div><span class="sub">${ago(d.ts_end)}</span></div>`).join('') || '<div class="empty">Digests appear once sessions go idle and memory is updated</div>';
+  $('#ledger').innerHTML = (state.memoryStatus === 'active' ? mm : []).slice(0, 8).map(x => memoryRow(x, false)).join('') || '<div class="empty">No memories yet</div>';
+  $('#batchList').innerHTML = batches.map(b => {
+    const st = JSON.parse(b.stats || '{}'), info = b.error || Object.entries(st).filter(([, v]) => typeof v === 'number' && v).map(([k, v]) => `${v} ${k}`).join(', ');
+    return `<div class="row"><span class="badge ${b.status === 'error' ? 'red' : b.status === 'ok' ? 'green' : 'amber'}">${esc(b.kind)}</span><div class="rowmain"><div class="rowtitle">${esc(info || b.status)}</div><div class="rowmeta">${esc(b.trigger)} · ${ago(b.started_at)}</div></div></div>`;
+  }).join('') || '<div class="empty">No runs yet</div>';
+
+  $('#sessionTotal').textContent = `${ss.length} of ${counts.sessions} sessions`;
+  $('#sessionTable').innerHTML = ss.map(x => {
+    const done = x.digested_seq >= x.last_seq ? 'yes' : x.digested_seq >= 0 ? 'partly' : 'no';
+    return `<tr class="clickable" data-session="${esc(x.id)}"><td><span class="badge">${esc(x.source)}</span></td><td>${esc(x.title || x.id)}</td><td>${esc(x.project || '—')}</td><td>${x.event_count || 0}</td><td>${done}</td><td>${ago(x.updated_at)}</td></tr>`;
+  }).join('') || '<tr><td colspan="6" class="empty">No sessions yet</td></tr>';
+
+  $('#memoryTotal').textContent = mm.length + ' memories';
+  const open = new Set($$('#memoryList .mrow').filter(r => r.querySelector('.slot').innerHTML).map(r => r.dataset.id));
+  if (!document.activeElement?.classList.contains('edit')) {
+    $('#memoryList').innerHTML = mm.map(x => memoryRow(x, true)).join('') || '<div class="empty">No memories here</div>';
+    open.forEach(id => showDetail(id));
+  }
+  $('#proposalBox').hidden = !state.proposals.length;
+  $('#proposalList').innerHTML = state.proposals.map(p => {
+    const pl = JSON.parse(p.payload);
+    return `<div class="mrow proposal" data-proposal="${p.id}"><div class="mhead"><span class="badge amber">${esc(p.op)}</span><span class="badge violet">${esc(p.scope)}</span><div class="rowtitle">${esc(p.title)}</div><div class="rowactions"><button class="btn mini" data-accept="1">Accept</button><button class="btn mini" data-accept="0">Reject</button></div></div>
+      <div class="rowmeta">Now: ${esc(p.content)}</div><div class="rowbody">${p.op === 'retire' ? 'Retire: ' + esc(pl.reason || '') : 'Proposed: ' + esc(pl.content)}</div><div class="rowmeta">${esc(p.reason)} · evidence: ${esc((pl.evidence || []).map(e => e.quote).join(' / '))}</div></div>`;
+  }).join('');
+
+  $('#sourceList').innerHTML = Object.entries(c.sources).map(([k, v]) => `<div class="source-card"><div><div class="rowtitle"><span class="badge">${esc(v.kind || 'jsonl')}</span>　${esc(k)}</div><div class="rowmeta">${esc(v.path || v.command || '')}</div></div><div class="rowactions" style="align-items:center"><button class="btn mini" data-edit="${esc(k)}">Edit</button><button class="switch ${v.enabled ? 'on' : ''}" data-toggle="${esc(k)}"><span></span></button></div></div>`).join('') || '<div class="empty">No sources</div>';
+}
+
+async function showDetail(id) {
+  const row = $(`#memoryList .mrow[data-id="${id}"]`); if (!row) return;
+  const d = await api('/api/memory?id=' + id), content = v => { try { return JSON.parse(v).content; } catch { return ''; } };
+  row.querySelector('.slot').innerHTML = `<div class="detail"><h4>Evidence</h4>${d.evidence.map(e => `<div class="line">${e.verified ? '✓' : '·'} 「${esc(e.quote)}」 <span class="sub">${esc(e.source_kind)} ${esc(e.ref)}${e.from_seq != null ? ` #${e.from_seq}–${e.to_seq}` : ''} · ${esc(e.op)} · ${ago(e.observed_at)}</span></div>`).join('') || '<div class="line">none</div>'}
+    <h4>History</h4>${d.versions.map(v => `<div class="line"><b>${esc(v.op)}</b> by ${esc(v.actor)} · ${ago(v.created_at)}${v.note ? ' · ' + esc(v.note) : ''}${v.before && content(v.before) !== content(v.after) ? `<div class="sub">${esc(content(v.before))} → ${esc(content(v.after))}</div>` : ''}</div>`).join('')}</div>`;
+}
+
+function fillSettings() {
+  const c = state.status.config, f = $('#settingsForm');
+  for (const el of f.elements) {
+    if (!el.name) continue;
+    const [a, b] = el.name.split('.');
+    if (a === 'json') el.value = JSON.stringify(c[b], null, 2);
+    else if (el.type === 'checkbox') el.checked = !!c[a];
+    else el.value = b ? c[a][b] : c[a];
+  }
+}
+
+async function openSession(id) {
+  const s = state.sessions.find(x => x.id === id), d = await api('/api/session?id=' + encodeURIComponent(id));
+  state.openSession = id;
+  $('#detailTitle').textContent = `${s ? s.title : id} · ${d.events.length} events`;
+  $('#detailDigests').innerHTML = d.digests.map(g => `<div class="row"><span class="badge violet">digest #${g.from_seq}–${g.to_seq}</span><div class="rowmain"><div class="rowbody">${esc(g.body)}</div></div><span class="sub">${g.consumed_at ? 'merged' : 'pending'}</span></div>`).join('');
+  $('#detailEvents').innerHTML = d.events.map(e => `<div class="event ${esc(e.kind)}"><span class="badge">${esc(e.kind === 'message' ? e.role : e.kind.replace('_', ' '))}</span><div class="rowbody">${esc(e.body)}</div><span class="sub">${esc((e.ts || '').slice(5, 16).replace('T', ' '))}</span></div>`).join('') || '<div class="empty">No events</div>';
+  $('#sessionDetail').hidden = false;
+  $('#sessionDetail').scrollIntoView({behavior: 'smooth'});
+}
+
+function openEditor(name) {
+  const spec = name ? state.status.config.sources[name] : {kind: 'jsonl', enabled: true, path: ''}, f = $('#sourceForm');
+  state.editing = name;
+  f.sourceName.value = name || ''; f.kind.value = spec.kind || 'jsonl'; f.path.value = spec.path || ''; f.command.value = spec.command || ''; f.enabled.checked = !!spec.enabled;
+  $('#mapFields').innerHTML = MAP_FIELDS.map(k => `<div class="field"><label>${k}</label><input name="map.${k}" value="${esc((spec.map || {})[k] || '')}" placeholder="default"></div>`).join('');
+  $('#deleteSource').hidden = !name;
+  syncEditor();
+  $('#sourceEditor').hidden = false;
+  $('#sourceEditor').scrollIntoView({behavior: 'smooth'});
+}
+function syncEditor() {
+  const kind = $('#sourceForm').kind.value;
+  $('[data-for="path"]').hidden = kind === 'command';
+  $('[data-for="command"]').hidden = kind !== 'command';
+  $('[data-for="map"]').hidden = !MAP_KINDS.includes(kind);
+}
+
+$$('.nav button').forEach(b => b.onclick = () => go(b.dataset.page));
+$$('[data-go]').forEach(b => b.onclick = () => go(b.dataset.go));
+
+$('#refresh').onclick = async () => {
+  toast('Scanning…', true);
+  const r = await api('/api/run', {});
+  await load();
+  toast(`Indexed ${r.events} new events from ${r.files} changed files, ${r.imports} agent memories` + (r.errors.length ? ` · ${r.errors.length} errors: ${r.errors[0]}` : ''));
+};
+$('#runMemory').onclick = async () => {
+  const r = await api('/api/memory/run', {});
+  toast(r.started ? 'Updating memory in the background…' : 'Memory update already running');
+  await load();
+};
+
+let searchTimer;
+const debounced = () => { clearTimeout(searchTimer); searchTimer = setTimeout(load, 250); };
+$('#sessionSearch').oninput = debounced;
+$('#memorySearch').oninput = debounced;
+$('#sessionTable').onclick = e => { const r = e.target.closest('[data-session]'); if (r) openSession(r.dataset.session); };
+$('#closeDetail').onclick = () => { $('#sessionDetail').hidden = true; state.openSession = null; };
+$('#deleteSession').onclick = async () => {
+  if (!state.openSession || !confirm('Delete this session from the index, together with its digests and evidence? It will not be indexed again.')) return;
+  const r = await api('/api/session/delete', {id: state.openSession});
+  $('#sessionDetail').hidden = true;
+  await load();
+  toast('Session deleted' + (r.review ? ` · ${r.review} memories need review` : ''));
+};
+
+$('#memoryStatus').onchange = e => { state.memoryStatus = e.target.value; load(); };
+$('#memoryList').onclick = async e => {
+  const b = e.target.closest('[data-act]'); if (!b) return;
+  const row = b.closest('.mrow'), id = row.dataset.id, act = b.dataset.act;
+  if (act === 'detail') { const slot = row.querySelector('.slot'); return slot.innerHTML ? (slot.innerHTML = '') : showDetail(id); }
+  if (act === 'edit') {
+    const m = state.memories.find(x => x.id === id);
+    row.querySelector('.slot').innerHTML = `<input class="search edit" style="width:100%;margin-top:8px" value="${esc(m.title)}"><textarea class="edit">${esc(m.content)}</textarea><div class="rowactions" style="margin-top:6px"><button class="btn mini primary" data-act="save">Save</button><button class="btn mini" data-act="cancel">Cancel</button></div>`;
+    return row.querySelector('textarea').focus();
+  }
+  if (act === 'cancel') return (row.querySelector('.slot').innerHTML = '');
+  if (act === 'delete' && !confirm('Delete this memory with its evidence and history?')) return;
+  const body = act === 'save' ? {id, action: 'edit', title: row.querySelector('input.edit').value, content: row.querySelector('textarea.edit').value} : {id, action: act};
+  await api('/api/memory/action', body);
+  row.querySelector('.slot').innerHTML = '';
+  document.activeElement?.blur();
+  load();
+};
+$('#proposalList').onclick = async e => {
+  const b = e.target.closest('[data-accept]'); if (!b) return;
+  try { await api('/api/proposal', {id: +b.closest('[data-proposal]').dataset.proposal, accept: b.dataset.accept === '1'}); }
+  catch (err) { toast(err.message); }
+  load();
+};
+
+$('#sourceList').onclick = async e => {
+  const edit = e.target.closest('[data-edit]'), tog = e.target.closest('[data-toggle]');
+  if (edit) return openEditor(edit.dataset.edit);
+  if (!tog) return;
+  const k = tog.dataset.toggle, spec = state.status.config.sources[k];
+  await api('/api/config', {sources: {[k]: {...spec, enabled: !spec.enabled}}});
+  load();
+};
+$('#addSource').onclick = () => openEditor(null);
+$('#cancelSource').onclick = () => $('#sourceEditor').hidden = true;
+$('#sourceForm').kind.onchange = syncEditor;
+$('#sourceForm').onsubmit = async e => {
+  e.preventDefault();
+  const f = e.target, name = f.sourceName.value.trim(), kind = f.kind.value;
+  const spec = {...(state.editing ? state.status.config.sources[state.editing] : {}), kind, enabled: f.enabled.checked};
+  delete spec.path; delete spec.command; delete spec.map;
+  if (kind === 'command') spec.command = f.command.value.trim(); else spec.path = f.path.value.trim();
+  if (MAP_KINDS.includes(kind)) {
+    const map = Object.fromEntries(MAP_FIELDS.map(k => [k, f['map.' + k].value.trim()]).filter(([, v]) => v));
+    if (Object.keys(map).length) spec.map = map;
+  }
+  const patch = {sources: {[name]: spec}};
+  if (state.editing && state.editing !== name) patch.sources[state.editing] = null;
+  await api('/api/config', patch);
+  $('#sourceEditor').hidden = true;
+  await load();
+  toast('Source saved · Run now to index it');
+};
+$('#deleteSource').onclick = async () => {
+  if (!state.editing || !confirm(`Remove source "${state.editing}"? Indexed sessions stay until the next rebuild.`)) return;
+  await api('/api/config', {sources: {[state.editing]: null}});
+  $('#sourceEditor').hidden = true;
+  load();
+};
+
+$('#settingsForm').oninput = () => state.settingsDirty = true;
+$('#settingsForm').onsubmit = async e => {
+  e.preventDefault();
+  const patch = {trim: {}};
+  try {
+    for (const el of e.target.elements) {
+      if (!el.name) continue;
+      const [a, b] = el.name.split('.');
+      if (a === 'json') patch[b] = JSON.parse(el.value);
+      else if (el.type === 'checkbox') patch[a] = el.checked;
+      else { const v = el.type === 'number' ? +el.value : el.value.trim(); if (b) patch[a][b] = v; else patch[a] = v; }
+    }
+  } catch (err) { return toast('Invalid JSON: ' + err.message); }
+  await api('/api/config', patch);
+  state.settingsDirty = false;
+  await load();
+  toast('Saved');
+};
+$('#reindex').onclick = async () => {
+  if (!confirm('Re-read all sources with the current trimming settings? Memories and digest progress are kept.')) return;
+  toast('Rebuilding index…', true);
+  const r = await api('/api/reindex', {});
+  await load();
+  toast(`Rebuilt · ${r.events} events from ${r.files} files` + (r.errors.length ? ` · ${r.errors.length} errors` : ''));
+};
+
+load().catch(e => toast('Failed to load: ' + e.message));
+setInterval(() => load().catch(() => {}), 30000);
+setInterval(() => { if (state.status?.job.running) load().catch(() => {}); }, 2000);
+</script></body></html>

@@ -1,0 +1,386 @@
+import json
+import os
+import shutil
+import sys
+import tempfile
+import textwrap
+import unittest
+from pathlib import Path
+
+os.environ.setdefault("AMH_DATA", tempfile.mkdtemp(prefix="amh-test-") + "/data")
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+import adapters  # noqa: E402
+import agent  # noqa: E402
+import imports  # noqa: E402
+import memory as mem  # noqa: E402
+import pipeline  # noqa: E402
+import store  # noqa: E402
+
+TMP = Path(tempfile.mkdtemp(prefix="amh-mem-"))
+OLD = "2026-10-01T01:00:00.000Z"
+
+
+def jl(*records):
+    return "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in records)
+
+
+def msg(role, text, ts=OLD):
+    return {"type": role, "timestamp": ts, "cwd": "/w/proj", "message": {"role": role, "content": text}}
+
+
+def session_input(ref="claude:s1", text="用户原话：「以后都用中文回复」", observed=OLD):
+    return {"source_kind": "session", "ref": ref, "from_seq": 0, "to_seq": 3, "text": text, "observed_at": observed}
+
+
+class CoreTest(unittest.TestCase):
+    def setUp(self):
+        shutil.rmtree(store.DATA, ignore_errors=True)
+        store.save_config({"sources": {}})
+        self.cfg = store.config()
+        self.c = store.conn()
+
+    def tearDown(self):
+        self.c.close()
+
+    def apply(self, ops, inputs=None, aliases=None):
+        inputs = inputs or {"D1": session_input()}
+        return mem.apply_ops(self.c, self.cfg, ops, inputs, aliases or {}, None)
+
+    def add(self, content="始终用中文回复", quote="以后都用中文回复", origin="explicit", inputs=None):
+        r = self.apply([{"op": "add", "title": "语言", "content": content, "origin": origin,
+                         "evidence": [{"input": "D1", "quote": quote}]}], inputs)
+        row = self.c.execute("SELECT * FROM memories WHERE content=?", (content,)).fetchone()
+        return r, row or self.c.execute("SELECT * FROM memories ORDER BY rowid DESC").fetchone()
+
+    def test_operations_need_valid_evidence(self):
+        r = self.apply([{"op": "add", "content": "x"}, {"op": "add", "content": "x", "evidence": [{"input": "D9", "quote": "q"}]},
+                        {"op": "bogus"}, {"op": "noop"}])
+        self.assertEqual(r["add"], 0)
+        self.assertEqual(len(r["rejected"]), 3)
+        r, m = self.add()
+        self.assertEqual((r["add"], m["origin"], m["scope"], m["status"]), (1, "explicit", "global", "active"))
+        ev = self.c.execute("SELECT * FROM evidence WHERE memory_id=?", (m["id"],)).fetchone()
+        self.assertEqual((ev["ref"], ev["verified"], ev["observed_at"]), ("claude:s1", 1, OLD))
+        self.assertEqual(self.c.execute("SELECT op, actor FROM memory_versions").fetchone()[:], ("add", "model"))
+
+    def test_explicit_needs_a_verified_quote_from_a_session(self):
+        _, m = self.add(quote="用户从没说过这句话")
+        self.assertEqual(m["origin"], "inferred")
+        imported = {"D1": {**session_input(), "source_kind": "import", "ref": "claude-memory:p/x"}}
+        _, m = self.add(content="另一条", inputs=imported)
+        self.assertEqual(m["origin"], "inferred")
+
+    def test_duplicate_add_becomes_confirm_and_sources_count_once(self):
+        _, m = self.add()
+        r, _ = self.add(content="始终用中文回复。")
+        self.assertEqual((r["add"], r["confirm"]), (0, 1))
+        self.assertEqual(mem.source_count(self.c, m["id"]), 1)  # same session again
+        self.apply([{"op": "confirm", "id": "M1", "evidence": [{"input": "D2", "quote": "中文"}]}],
+                   {"D2": session_input("codex:s2", "中文")}, {"M1": m["id"]})
+        self.assertEqual(mem.source_count(self.c, m["id"]), 2)
+
+    def test_supersede_keeps_the_old_memory_linked(self):
+        _, m = self.add()
+        r = self.apply([{"op": "supersede", "id": "M1", "content": "改用英文回复", "origin": "explicit",
+                         "evidence": [{"input": "D1", "quote": "以后都用中文回复"}]}], aliases={"M1": m["id"]})
+        self.assertEqual(r["supersede"], 1)
+        old = mem.get(self.c, m["id"])
+        new = mem.get(self.c, old["superseded_by"])
+        self.assertEqual((old["status"], new["status"], new["supersedes"], new["content"]), ("superseded", "active", m["id"], "改用英文回复"))
+
+    def test_pinned_or_explicit_memories_only_get_proposals(self):
+        _, m = self.add()
+        revise = {"op": "revise", "id": "M1", "content": "推断出的新内容", "evidence": [{"input": "D1", "quote": "x"}]}
+        r = self.apply([revise], aliases={"M1": m["id"]})  # inferred change to an explicit memory
+        self.assertEqual((r["revise"], r["proposals"]), (0, 1))
+        mem.user_action(self.c, m["id"], "pin")
+        r = self.apply([{**revise, "origin": "explicit", "evidence": [{"input": "D1", "quote": "以后都用中文回复"}]}], aliases={"M1": m["id"]})
+        self.assertEqual(r["proposals"], 1)
+        self.assertEqual(mem.get(self.c, m["id"])["content"], "始终用中文回复")
+        pid = self.c.execute("SELECT id FROM proposals ORDER BY id DESC").fetchone()[0]
+        mem.resolve_proposal(self.c, pid, accept=True)
+        self.assertEqual(mem.get(self.c, m["id"])["content"], "推断出的新内容")
+        self.assertEqual(self.c.execute("SELECT actor FROM memory_versions ORDER BY id DESC").fetchone()[0], "user")
+
+    def test_singleton_kind_revises_instead_of_adding(self):
+        store.update_config({"memory_policies": {"default": {}, "status": {"singleton": True}}})
+        self.cfg = store.config()
+        for text in ("部署在 3000 端口", "已迁到 4000 端口"):
+            self.apply([{"op": "add", "kind": "status", "scope": "project:x", "content": text, "evidence": [{"input": "D1", "quote": "中文"}]}])
+        rows = self.c.execute("SELECT content FROM memories WHERE kind='status'").fetchall()
+        self.assertEqual([r[0] for r in rows], ["已迁到 4000 端口"])
+
+    def test_lifecycle_stale_archive_purge(self):
+        _, m = self.add()
+        _, pinned = self.add(content="固定的")
+        mem.user_action(self.c, pinned["id"], "pin")
+        self.c.execute("UPDATE memories SET last_confirmed_at='2026-01-01T00:00:00.000Z'")
+        self.assertEqual(mem.run_lifecycle(self.c, self.cfg, now="2026-03-01T00:00:00.000Z")["stale"], 1)
+        self.assertEqual(mem.run_lifecycle(self.c, self.cfg, now="2026-05-15T00:00:00.000Z")["archived"], 1)
+        self.assertEqual(mem.run_lifecycle(self.c, self.cfg, now="2027-01-01T00:00:00.000Z")["purged"], 1)
+        self.assertIsNone(mem.get(self.c, m["id"]))
+        self.assertEqual(self.c.execute("SELECT COUNT(*) FROM evidence WHERE memory_id=?", (m["id"],)).fetchone()[0], 0)
+        self.assertEqual(mem.get(self.c, pinned["id"])["status"], "active")
+
+    def test_confirm_revives_a_stale_memory(self):
+        _, m = self.add()
+        self.c.execute("UPDATE memories SET status='stale'")
+        self.apply([{"op": "confirm", "id": "M1", "evidence": [{"input": "D1", "quote": "中文"}]}], aliases={"M1": m["id"]})
+        self.assertEqual(mem.get(self.c, m["id"])["status"], "active")
+
+    def test_merges_keep_all_evidence(self):
+        _, a = self.add(content="用中文")
+        self.apply([{"op": "add", "content": "回复用中文", "evidence": [{"input": "D2", "quote": "中文"}]}], {"D2": session_input("codex:s2", "中文")})
+        b = self.c.execute("SELECT * FROM memories WHERE content='回复用中文'").fetchone()
+        r = mem.apply_merges(self.c, "global", [{"ids": ["M1", "M2"], "content": "始终用中文回复"}], {"M1": a["id"], "M2": b["id"]}, None)
+        self.assertEqual(r["merged"], 2)
+        new = self.c.execute("SELECT * FROM memories WHERE status='active'").fetchone()
+        self.assertEqual((new["content"], new["origin"], mem.source_count(self.c, new["id"])), ("始终用中文回复", "explicit", 2))
+        self.assertEqual(mem.get(self.c, a["id"])["merged_into"], new["id"])
+        mem.user_action(self.c, new["id"], "pin")
+        r = mem.apply_merges(self.c, "global", [{"ids": ["M1", "M2"], "content": "x"}], {"M1": new["id"], "M2": a["id"]}, None)
+        self.assertEqual(r["merged"], 0)
+
+    def test_caps_demote_the_weakest(self):
+        store.update_config({"memory_policies": {"default": {"max_per_scope": 2}}})
+        self.cfg = store.config()
+        for i in range(3):
+            self.apply([{"op": "add", "content": f"事实 {i}", "evidence": [{"input": "D1", "quote": "中文"}]}])
+        self.c.execute("UPDATE memories SET last_confirmed_at='2026-01-01T00:00:00.000Z' WHERE content='事实 1'")
+        self.assertEqual(mem.enforce_caps(self.c, self.cfg), 1)
+        self.assertEqual(self.c.execute("SELECT content FROM memories WHERE status='stale'").fetchone()[0], "事实 1")
+
+    def test_score_grows_with_sources_and_decays(self):
+        m = {"pinned": 0, "kind": "default", "origin": "inferred", "last_confirmed_at": "2026-11-01T00:00:00Z", "created_at": ""}
+        now = "2026-11-01T00:00:00Z"
+        self.assertGreater(mem.score(m, 3, self.cfg, now), mem.score(m, 1, self.cfg, now))
+        self.assertGreater(mem.score(m, 1, self.cfg, now), mem.score(m, 1, self.cfg, "2027-02-01T00:00:00Z"))
+        self.assertGreater(mem.score({**m, "origin": "explicit"}, 1, self.cfg, now), mem.score(m, 1, self.cfg, now))
+
+    def test_user_edit_and_delete(self):
+        _, m = self.add()
+        mem.user_action(self.c, m["id"], "edit", content="手动改的")
+        self.assertEqual((mem.get(self.c, m["id"])["content"], mem.get(self.c, m["id"])["user_edited"]), ("手动改的", 1))
+        mem.user_action(self.c, m["id"], "delete")
+        self.assertIsNone(mem.get(self.c, m["id"]))
+        self.assertEqual(self.c.execute("SELECT COUNT(*) FROM memory_versions").fetchone()[0], 0)
+
+
+class ImportsTest(unittest.TestCase):
+    def setUp(self):
+        shutil.rmtree(store.DATA, ignore_errors=True)
+        self.root = TMP / self.id().rsplit(".", 1)[1]
+        shutil.rmtree(self.root, ignore_errors=True)
+        (self.root / "-w-proj" / "memory").mkdir(parents=True)
+
+    def test_claude_memory_files(self):
+        d = self.root / "-w-proj" / "memory"
+        (d / "MEMORY.md").write_text("- [x](x.md)\n")
+        (d / "lang.md").write_text("---\nname: lang\ndescription: Reply in Chinese\nmetadata:\n  type: feedback\n  originSessionId: abc\n---\n\n用中文回复。\n")
+        units = list(imports.claude_memory_units(self.root))
+        self.assertEqual([(u["key"], u["title"], u["body"], u["origin_session"]) for u in units], [("-w-proj/lang", "Reply in Chinese", "用中文回复。", "abc")])
+
+    def test_codex_memory_sections(self):
+        (self.root / "MEMORY.md").write_text("# Memories\n\n## Prefs\n- 中文\n\n## Env\n- mac-host\n")
+        units = list(imports.codex_memory_units(self.root))
+        self.assertEqual([(u["key"], u["body"]) for u in units], [("Prefs", "- 中文"), ("Env", "- mac-host")])
+
+    def test_changed_units_become_pending_again(self):
+        f = self.root / "-w-proj" / "memory" / "a.md"
+        f.write_text("第一版")
+        store.save_config({"sources": {"cm": {"kind": "claude-memory", "enabled": True, "path": str(self.root)}}})
+        self.assertEqual(store.scan()["imports"], 1)
+        self.assertEqual(store.scan()["imports"], 0)
+        c = store.conn()
+        c.execute("UPDATE imports SET consumed_hash=hash")
+        c.commit()
+        self.assertEqual(len(pipeline.pending_inputs(c)), 0)
+        f.write_text("第二版")
+        store.scan()
+        self.assertEqual(len(pipeline.pending_inputs(c)), 1)
+        self.assertEqual(c.execute("SELECT project FROM imports").fetchone()[0], "proj")
+        f.unlink()
+        store.scan()
+        self.assertIsNotNone(c.execute("SELECT removed_at FROM imports").fetchone()[0])
+        c.close()
+
+
+FAKE_AGENT = """
+import json, re, sys, pathlib
+prompt = sys.stdin.read()
+log = pathlib.Path(sys.argv[1])
+with log.open("a") as f:
+    f.write(json.dumps(prompt) + "\\n")
+if "你在为 coding-agent 会话写摘要" in prompt:
+    aliases = re.findall(r"^### (S\\d+)", prompt, re.M)
+    out = {"digests": [{"session": a, "digest": "目标：测试\\n用户原话：「以后都用中文回复」"} for a in aliases]}
+elif "你在维护一份长期记忆" in prompt:
+    inputs = re.findall(r"^### ([DX]\\d+)", prompt, re.M)
+    d = next(i for i in inputs if i.startswith("D")) if any(i.startswith("D") for i in inputs) else inputs[0]
+    if re.search(r"^M1 ", prompt, re.M):
+        out = {"ops": [{"op": "confirm", "id": "M1", "evidence": [{"input": d, "quote": "以后都用中文回复"}]}]}
+    else:
+        out = {"ops": [{"op": "add", "title": "语言", "content": "始终用中文回复", "origin": "explicit", "scope": "global",
+                        "evidence": [{"input": i, "quote": "以后都用中文回复"} for i in inputs]}]}
+elif "可以合并的条目" in prompt:
+    out = {"merges": []}
+else:
+    out = {"summary": "这一周做了测试"}
+print(json.dumps({"type": "result", "is_error": False, "result": json.dumps(out, ensure_ascii=False)}))
+"""
+
+
+class PipelineTest(unittest.TestCase):
+    def setUp(self):
+        shutil.rmtree(store.DATA, ignore_errors=True)
+        self.src = TMP / self.id().rsplit(".", 1)[1]
+        shutil.rmtree(self.src, ignore_errors=True)
+        (self.src / "proj").mkdir(parents=True)
+        self.log = self.src / "prompts.jsonl"
+        (self.src / "agent.py").write_text(textwrap.dedent(FAKE_AGENT))
+        store.save_config({
+            "summarize_since_days": 0,
+            "memory_agent_command": f"{sys.executable} -I {self.src / 'agent.py'} {self.log}",
+            "sources": {"claude": {"kind": "claude", "enabled": True, "path": str(self.src)}},
+        })
+
+    def prompts(self):
+        return [json.loads(line) for line in self.log.read_text().splitlines()] if self.log.exists() else []
+
+    def write_session(self, name, *records):
+        with (self.src / "proj" / f"{name}.jsonl").open("a") as f:
+            f.write(jl(*records))
+
+    def test_digest_then_consolidate_then_confirm(self):
+        self.write_session("s1", msg("user", "以后都用中文回复"), msg("assistant", [{"type": "tool_use", "name": "Read", "input": {"file_path": "a.py"}}]),
+                           msg("user", [{"type": "tool_result", "content": "SECRET FILE BODY"}]), msg("user", "好"))
+        self.write_session("short", msg("user", "就一句"))
+        store.scan()
+        r = pipeline.run_pipeline()
+        self.assertTrue(r["ok"], r)
+        self.assertEqual((r["digests"], r["consolidations"], r["ops"]["add"]), (1, 1, 1))
+        digest_prompt = next(p for p in self.prompts() if "写摘要" in p)
+        self.assertTrue(digest_prompt.startswith(adapters.MEMORY_AGENT_MARK))
+        self.assertIn("→ Read: a.py", digest_prompt)
+        self.assertNotIn("SECRET FILE BODY", digest_prompt)
+        self.assertNotIn("就一句", digest_prompt)  # sessions with fewer than 2 user messages are skipped
+
+        c = store.conn()
+        m = c.execute("SELECT * FROM memories").fetchone()
+        self.assertEqual((m["content"], m["origin"]), ("始终用中文回复", "explicit"))
+        self.assertEqual(c.execute("SELECT consumed_at IS NOT NULL FROM digests").fetchone()[0], 1)
+
+        again = pipeline.run_pipeline()
+        self.assertEqual((again["digests"], again["consolidations"]), (0, 0))
+
+        self.write_session("s1", msg("user", "记住要中文"), msg("assistant", "好的"))
+        store.scan()
+        r = pipeline.run_pipeline()
+        self.assertEqual((r["digests"], r["ops"]["confirm"]), (1, 1))
+        self.assertIn("接续", [p for p in self.prompts() if "写摘要" in p][-1])
+        self.assertEqual([x[0] for x in c.execute("SELECT from_seq FROM digests ORDER BY id")], [0, 4])
+        self.assertEqual(mem.source_count(c, m["id"]), 1)
+        c.close()
+
+    def test_sessions_in_progress_wait(self):
+        now = adapters.now_iso()
+        self.write_session("live", msg("user", "第一句", now), msg("user", "第二句", now))
+        store.scan()
+        c = store.conn()
+        eligible, waiting = pipeline.digest_candidates(c, store.config())
+        c.close()
+        self.assertEqual((len(eligible), waiting), (0, 1))
+
+    def test_imports_feed_consolidation(self):
+        mdir = self.src / "-w-proj" / "memory"
+        mdir.mkdir(parents=True)
+        (mdir / "lang.md").write_text("---\ndescription: 语言\n---\n用户说以后都用中文回复\n")
+        store.update_config({"sources": {"cm": {"kind": "claude-memory", "enabled": True, "path": str(self.src)}}})
+        store.scan()
+        r = pipeline.run_pipeline()
+        self.assertEqual(r["ops"]["add"], 1)
+        c = store.conn()
+        self.assertEqual(c.execute("SELECT origin FROM memories").fetchone()[0], "inferred")  # import evidence alone
+        self.assertEqual(c.execute("SELECT source_kind FROM evidence").fetchone()[0], "import")
+        self.assertEqual(len(pipeline.pending_inputs(c)), 0)
+        c.close()
+
+    def test_auto_mode_waits_for_enough_inputs(self):
+        self.write_session("s1", msg("user", "以后都用中文回复"), msg("user", "好"))
+        store.scan()
+        c = store.conn()
+        pipeline.digest_step(store.config(), "auto")
+        cfg = store.config()
+        c.execute("INSERT INTO batches(kind, trigger, started_at, finished_at, status) VALUES('consolidate','auto',?,?, 'ok')",
+                  (adapters.now_iso(), adapters.now_iso()))
+        c.commit()
+        self.assertFalse(pipeline.should_consolidate(c, cfg, "auto"))  # 1 input, consolidated recently
+        self.assertTrue(pipeline.should_consolidate(c, cfg, "manual"))
+        c.close()
+
+    def test_delete_session_forgets_it(self):
+        self.write_session("s1", msg("user", "以后都用中文回复"), msg("user", "好"))
+        store.scan()
+        pipeline.run_pipeline()
+        c = store.conn()
+        m = c.execute("SELECT * FROM memories").fetchone()
+        self.assertEqual(mem.delete_session(c, "claude:proj/s1"), {"review": 1})
+        c.commit()
+        self.assertEqual(mem.get(c, m["id"])["status"], "review")
+        self.assertEqual(c.execute("SELECT COUNT(*) FROM digests").fetchone()[0], 0)
+        self.write_session("s1", msg("user", "又说了一句"))
+        store.scan(reindex=True)
+        self.assertEqual(c.execute("SELECT COUNT(*) FROM events").fetchone()[0], 0)
+        c.close()
+
+    def test_rollups_for_old_weeks(self):
+        self.write_session("s1", msg("user", "以后都用中文回复"), msg("user", "好"))
+        store.scan()
+        pipeline.digest_step(store.config(), "manual")
+        c = store.conn()
+        cfg = store.config()
+        week = ("week", "2026-09-28", "proj")  # the session ran on 2026-10-01
+        self.assertEqual(pipeline.due_rollups(c, cfg, now="2026-10-15T00:00:00.000Z"), [])  # week ended < 14 days before
+        due = pipeline.due_rollups(c, cfg, now="2026-10-30T00:00:00.000Z")
+        self.assertEqual([(d["period"], d["period_start"], d["project"]) for d in due], [week])
+        pipeline.rollup_step(cfg, "manual")
+        r = c.execute("SELECT * FROM rollups").fetchone()
+        self.assertEqual((r["period"], r["period_start"], r["project"]), week)
+        self.assertEqual((r["body"], json.loads(r["session_ids"])), ("这一周做了测试", ["claude:proj/s1"]))
+        self.assertEqual(pipeline.due_rollups(c, cfg, now="2026-10-30T00:00:00.000Z"), [])
+        c.close()
+
+    def test_failed_agent_leaves_inputs_pending(self):
+        self.write_session("s1", msg("user", "以后都用中文回复"), msg("user", "好"))
+        store.scan()
+        pipeline.digest_step(store.config(), "manual")
+        store.update_config({"memory_agent_command": f"{sys.executable} -c 'import sys; sys.exit(3)'"})
+        r = pipeline.run_pipeline()
+        self.assertFalse(r["ok"])
+        c = store.conn()
+        self.assertEqual(len(pipeline.pending_inputs(c)), 1)
+        self.assertEqual(c.execute("SELECT status FROM batches ORDER BY id DESC").fetchone()[0], "error")
+        c.close()
+
+
+class HelpersTest(unittest.TestCase):
+    def test_parse_agent_output(self):
+        inner = {"ops": [{"op": "noop"}]}
+        envelope = {"type": "result", "is_error": False, "result": "好的：\n```json\n" + json.dumps(inner) + "\n```"}
+        self.assertEqual(agent.parse_agent_output(json.dumps(envelope)), inner)
+        self.assertEqual(agent.parse_agent_output("结果 " + json.dumps(inner) + " 完"), inner)
+        with self.assertRaises(RuntimeError):
+            agent.parse_agent_output(json.dumps({"type": "result", "is_error": True, "result": "rate limited"}))
+
+    def test_tool_runs_collapse_in_context(self):
+        rows = [{"seq": i, "ts": "", "role": "assistant", "kind": "tool_call", "body": f"Bash: step {i}"} for i in range(3)]
+        rows.append({"seq": 3, "ts": "2026-10-30T01:00:00Z", "role": "assistant", "kind": "message", "body": "done"})
+        self.assertEqual([u[:2] for u in pipeline.context_units(rows)], [
+            (2, "  → 3 次工具调用：Bash: step 0; Bash: step 1; Bash: step 2"),
+            (3, "[2026-10-30 01:00] assistant: done"),
+        ])
+
+
+if __name__ == "__main__":
+    unittest.main()

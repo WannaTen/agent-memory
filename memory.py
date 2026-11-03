@@ -1,0 +1,445 @@
+"""Deterministic core of the memory store; see docs/memory-design.md.
+
+The model only proposes operations. This module validates and applies them, keeps
+evidence and versions, runs the lifecycle (stale → archived → purged), and carries out
+what the user does in the UI. Nothing here calls a model.
+"""
+from __future__ import annotations
+
+import json
+import math
+import re
+import uuid
+from datetime import datetime, timezone
+
+from adapters import clip, norm_ts, now_iso, redact
+from store import POLICY_DEFAULT
+
+LIVE = ("active", "stale")  # what the pipeline may read and change
+ARCHIVED = ("archived", "superseded", "merged", "retired")
+STATUSES = LIVE + ("review",) + ARCHIVED
+OPS = ("add", "confirm", "revise", "supersede", "retire", "noop")
+ORIGIN_WEIGHT = {"explicit": 1.0, "inferred": 0.8}
+
+
+class Rejected(Exception):
+    pass
+
+
+# ---- helpers --------------------------------------------------------------------
+
+def parse_ts(s):
+    try:
+        return datetime.fromisoformat(str(s).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+def days_between(a, b) -> float:
+    da, db = parse_ts(a), parse_ts(b)
+    return (db - da).total_seconds() / 86400 if da and db else 0.0
+
+
+def iso_days_before(now: str, days: float) -> str:
+    return norm_ts(parse_ts(now).timestamp() - days * 86400)
+
+
+def policy(cfg, kind) -> dict:
+    policies = cfg["memory_policies"]
+    return {**POLICY_DEFAULT, **policies.get(kind, policies["default"])}
+
+
+def norm_text(s) -> str:
+    return re.sub(r"[\W_]+", "", str(s or "").lower())
+
+
+def clean(s, limit=2000) -> str:
+    return redact(clip(" ".join(str(s or "").split()), limit))
+
+
+def norm_scope(s) -> str:
+    s = str(s or "").strip()
+    if s.startswith("project:") and s[8:].strip():
+        return "project:" + s[8:].strip()
+    return "global"
+
+
+def get(c, mid):
+    return c.execute("SELECT * FROM memories WHERE id=?", (mid,)).fetchone() if mid else None
+
+
+def source_count(c, mid) -> int:
+    return c.execute("SELECT COUNT(DISTINCT ref) FROM evidence WHERE memory_id=?", (mid,)).fetchone()[0]
+
+
+def score(m, sources: int, cfg, now=None) -> float:
+    """Confidence from evidence: how many sources, how recently confirmed, explicit or inferred."""
+    if m["pinned"]:
+        return 1.0
+    age = max(0.0, days_between(m["last_confirmed_at"] or m["created_at"], now or now_iso()))
+    decay = 0.5 ** (age / policy(cfg, m["kind"])["half_life_days"])
+    return round((1 - math.exp(-sources / 2)) * decay * ORIGIN_WEIGHT.get(m["origin"], 0.8), 3)
+
+
+def record_version(c, mid, op, actor, batch_id, before, after, note=""):
+    dump = lambda x: json.dumps(dict(x), ensure_ascii=False) if x else None
+    c.execute("INSERT INTO memory_versions(memory_id, op, actor, batch_id, before, after, note, created_at) VALUES(?,?,?,?,?,?,?,?)",
+              (mid, op, actor, batch_id, dump(before), dump(after), note, now_iso()))
+
+
+def create_memory(c, actor, op, batch_id, **fields) -> str:
+    now = now_iso()
+    row = {"id": uuid.uuid4().hex, "kind": "default", "scope": "global", "title": "", "content": "", "status": "active",
+           "origin": "inferred", "pinned": 0, "user_edited": 0, "created_at": now, "updated_at": now, "last_confirmed_at": now,
+           "status_changed_at": now, "supersedes": None, "superseded_by": None, "merged_into": None, **fields}
+    c.execute(f"INSERT INTO memories({','.join(row)}) VALUES({','.join('?' * len(row))})", tuple(row.values()))
+    record_version(c, row["id"], op, actor, batch_id, None, row)
+    return row["id"]
+
+
+def update_memory(c, mid, actor, op, batch_id, note="", at=None, **fields):
+    before = get(c, mid)
+    fields["updated_at"] = at or now_iso()
+    if "status" in fields and fields["status"] != before["status"]:
+        fields["status_changed_at"] = fields["updated_at"]
+    c.execute(f"UPDATE memories SET {', '.join(f'{k}=?' for k in fields)} WHERE id=?", (*fields.values(), mid))
+    record_version(c, mid, op, actor, batch_id, before, get(c, mid), note)
+
+
+def add_evidence(c, mid, e, op, batch_id) -> bool:
+    """One row per (memory, source): a session or import counts once however often it is cited."""
+    cur = c.execute("""INSERT OR IGNORE INTO evidence(memory_id, source_kind, ref, from_seq, to_seq, quote, verified, observed_at, op, batch_id, created_at)
+                       VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+                    (mid, e["source_kind"], e["ref"], e.get("from_seq"), e.get("to_seq"), e["quote"], int(e["verified"]),
+                     e["observed_at"], op, batch_id, now_iso()))
+    return cur.rowcount > 0
+
+
+def purge_memory(c, mid):
+    for table in ("evidence", "memory_versions", "proposals"):
+        c.execute(f"DELETE FROM {table} WHERE memory_id=?", (mid,))
+    for col in ("supersedes", "superseded_by", "merged_into"):
+        c.execute(f"UPDATE memories SET {col}=NULL WHERE {col}=?", (mid,))
+    c.execute("DELETE FROM memories WHERE id=?", (mid,))
+
+
+# ---- applying model operations ----------------------------------------------------
+
+def resolve_evidence(raw, inputs: dict) -> list[dict]:
+    """Keep evidence that cites a known input; a quote found in that input counts as verified."""
+    out = []
+    for e in raw if isinstance(raw, list) else []:
+        if not isinstance(e, dict) or str(e.get("input") or "") not in inputs:
+            continue
+        inp = inputs[str(e["input"])]
+        quote = clean(e.get("quote"), 300)
+        needle = norm_text(quote.rstrip("…"))
+        out.append({**inp, "quote": quote, "verified": bool(needle) and needle in norm_text(inp["text"])})
+    return out
+
+
+def decide_origin(claimed, evidence) -> str:
+    """explicit needs at least one verified quote from a session; imported evidence alone is inferred."""
+    ok = any(e["verified"] and e["source_kind"] == "session" for e in evidence)
+    return "explicit" if claimed == "explicit" and ok else "inferred"
+
+
+def protected(target, origin) -> str | None:
+    if target["pinned"] or target["user_edited"]:
+        return "固定或手动修改过的记忆"
+    if target["origin"] == "explicit" and origin != "explicit":
+        return "推断出的变更不能改动明确表达过的记忆"
+    return None
+
+
+def latest(*ts) -> str:
+    return max((t for t in ts if t), default=now_iso())
+
+
+def find_duplicate(c, kind, scope, content):
+    want = norm_text(content)
+    for m in c.execute("SELECT * FROM memories WHERE kind=? AND scope=? AND status IN ('active','stale')", (kind, scope)):
+        if norm_text(m["content"]) == want:
+            return m
+    return None
+
+
+def modify(c, target, op, change: dict, evidence, origin, actor, batch_id) -> str:
+    """Apply revise / supersede / retire to a live memory; returns the id that now carries the fact."""
+    observed = latest(*(e["observed_at"] for e in evidence))
+    if op == "revise":
+        update_memory(c, target["id"], actor, "revise", batch_id, title=change.get("title") or target["title"],
+                      content=change["content"], status="active", last_confirmed_at=latest(target["last_confirmed_at"], observed),
+                      origin="explicit" if "explicit" in (origin, target["origin"]) else "inferred")
+        mid = target["id"]
+    elif op == "supersede":
+        mid = create_memory(c, actor, "supersede", batch_id, kind=target["kind"], scope=target["scope"],
+                            title=change.get("title") or target["title"], content=change["content"], origin=origin,
+                            supersedes=target["id"], last_confirmed_at=observed)
+        update_memory(c, target["id"], actor, "supersede", batch_id, status="superseded", superseded_by=mid)
+    else:  # retire
+        update_memory(c, target["id"], actor, "retire", batch_id, note=change.get("reason") or "", status="retired")
+        mid = target["id"]
+    for e in evidence:
+        add_evidence(c, mid, e, op, batch_id)
+    return mid
+
+
+def propose(c, target, op, change, evidence, origin, reason, batch_id):
+    keep = ("source_kind", "ref", "from_seq", "to_seq", "quote", "verified", "observed_at")
+    payload = {**change, "origin": origin, "evidence": [{k: e.get(k) for k in keep} for e in evidence]}
+    c.execute("INSERT INTO proposals(memory_id, op, payload, reason, batch_id, created_at) VALUES(?,?,?,?,?,?)",
+              (target["id"], op, json.dumps(payload, ensure_ascii=False), reason, batch_id, now_iso()))
+
+
+def apply_ops(c, cfg, ops, inputs: dict, mem_aliases: dict, batch_id) -> dict:
+    """Validate and apply a list of model operations; invalid ones are rejected with a reason."""
+    stats = {**{op: 0 for op in OPS if op != "noop"}, "proposals": 0, "rejected": []}
+    for i, op in enumerate(ops if isinstance(ops, list) else []):
+        try:
+            apply_one(c, cfg, op if isinstance(op, dict) else {}, inputs, mem_aliases, batch_id, stats)
+        except Rejected as e:
+            stats["rejected"].append(f"#{i + 1} {e}")
+    return stats
+
+
+def apply_one(c, cfg, op, inputs, mem_aliases, batch_id, stats):
+    name = op.get("op")
+    if name == "noop":
+        return
+    if name not in OPS:
+        raise Rejected(f"未知操作 {name!r}")
+    evidence = resolve_evidence(op.get("evidence"), inputs)
+    if not evidence:
+        raise Rejected(f"{name} 没有引用有效输入作为证据")
+    origin = decide_origin(op.get("origin"), evidence)
+    change = {"title": clean(op.get("title"), 120), "content": clean(op.get("content")), "reason": clean(op.get("reason"), 300)}
+
+    if name == "add":
+        if not change["content"]:
+            raise Rejected("add 缺少内容")
+        kind = op.get("kind") if op.get("kind") in cfg["memory_policies"] else "default"
+        scope = norm_scope(op.get("scope"))
+        change["title"] = change["title"] or clip(change["content"], 60)
+        target = None
+        if policy(cfg, kind)["singleton"]:
+            target = c.execute("SELECT * FROM memories WHERE kind=? AND scope=? AND status IN ('active','stale') ORDER BY updated_at DESC LIMIT 1",
+                               (kind, scope)).fetchone()
+            name = "revise" if target else name
+        if not target:
+            target = find_duplicate(c, kind, scope, change["content"])
+            name = "confirm" if target else name
+        if not target:
+            mid = create_memory(c, "model", "add", batch_id, kind=kind, scope=scope, title=change["title"], content=change["content"],
+                                origin=origin, last_confirmed_at=latest(*(e["observed_at"] for e in evidence)))
+            for e in evidence:
+                add_evidence(c, mid, e, "add", batch_id)
+            stats["add"] += 1
+            return
+    else:
+        target = get(c, mem_aliases.get(str(op.get("id") or "")))
+        if not target:
+            raise Rejected(f"{name} 引用了不存在的记忆 {op.get('id')!r}")
+    if target["status"] not in LIVE:
+        raise Rejected(f"{name} 的目标已不是有效记忆")
+
+    if name == "confirm":
+        for e in evidence:
+            add_evidence(c, target["id"], e, "confirm", batch_id)
+        fields = {"last_confirmed_at": latest(target["last_confirmed_at"], *(e["observed_at"] for e in evidence)), "status": "active"}
+        if origin == "explicit":
+            fields["origin"] = "explicit"
+        update_memory(c, target["id"], "model", "confirm", batch_id, **fields)
+        stats["confirm"] += 1
+        return
+
+    if name in ("revise", "supersede") and not change["content"]:
+        raise Rejected(f"{name} 缺少新内容")
+    reason = protected(target, origin)
+    if reason:
+        propose(c, target, name, change, evidence, origin, reason, batch_id)
+        stats["proposals"] += 1
+        return
+    modify(c, target, name, change, evidence, origin, "model", batch_id)
+    stats[name] += 1
+
+
+# ---- compaction ----------------------------------------------------------------------
+
+def apply_merges(c, scope, merges, mem_aliases: dict, batch_id) -> dict:
+    """Merge groups of memories that state the same thing; the new memory inherits all evidence."""
+    stats = {"merged": 0, "rejected": []}
+    for i, g in enumerate(merges if isinstance(merges, list) else []):
+        try:
+            ids = [mem_aliases.get(str(a)) for a in (g.get("ids") or [])] if isinstance(g, dict) else []
+            rows = [get(c, mid) for mid in dict.fromkeys(ids) if mid]
+            if len(rows) < 2 or len(rows) != len(ids):
+                raise Rejected("至少需要两条存在的记忆")
+            if any(r["status"] not in LIVE or r["scope"] != scope for r in rows) or len({r["kind"] for r in rows}) > 1:
+                raise Rejected("只能合并同一范围、同一 kind 的有效记忆")
+            if any(r["pinned"] or r["user_edited"] for r in rows):
+                raise Rejected("包含固定或手动修改过的记忆")
+            content = clean(g.get("content"))
+            if not content:
+                raise Rejected("缺少合并后的内容")
+            new = create_memory(c, "model", "merge", batch_id, kind=rows[0]["kind"], scope=scope,
+                                title=clean(g.get("title"), 120) or rows[0]["title"], content=content,
+                                origin="explicit" if any(r["origin"] == "explicit" for r in rows) else "inferred",
+                                created_at=min(r["created_at"] for r in rows),
+                                last_confirmed_at=latest(*(r["last_confirmed_at"] for r in rows)))
+            for r in rows:
+                c.execute("""INSERT OR IGNORE INTO evidence(memory_id, source_kind, ref, from_seq, to_seq, quote, verified, observed_at, op, batch_id, created_at)
+                             SELECT ?, source_kind, ref, from_seq, to_seq, quote, verified, observed_at, 'merge', ?, ? FROM evidence WHERE memory_id=?""",
+                          (new, batch_id, now_iso(), r["id"]))
+                update_memory(c, r["id"], "model", "merge", batch_id, status="merged", merged_into=new)
+            stats["merged"] += len(rows)
+        except Rejected as e:
+            stats["rejected"].append(f"#{i + 1} {e}")
+    return stats
+
+
+def enforce_caps(c, cfg, batch_id=None) -> int:
+    """Over max_per_scope: demote the lowest-scoring unpinned memories to stale."""
+    demoted = 0
+    groups = c.execute("SELECT scope, kind, COUNT(*) AS n FROM memories WHERE status='active' GROUP BY scope, kind").fetchall()
+    for g in groups:
+        cap = policy(cfg, g["kind"])["max_per_scope"]
+        if g["n"] <= cap:
+            continue
+        rows = c.execute("SELECT * FROM memories WHERE status='active' AND pinned=0 AND scope=? AND kind=?", (g["scope"], g["kind"])).fetchall()
+        rows.sort(key=lambda m: score(m, source_count(c, m["id"]), cfg))
+        for m in rows[:g["n"] - cap]:
+            update_memory(c, m["id"], "system", "demote", batch_id, note="超过范围上限", status="stale")
+            demoted += 1
+    return demoted
+
+
+# ---- lifecycle -------------------------------------------------------------------------
+
+def run_lifecycle(c, cfg, now=None) -> dict:
+    """active → stale → archived by policy; archived-like statuses are purged after purge_after_days."""
+    now = now or now_iso()
+    stats = {"stale": 0, "archived": 0, "purged": 0}
+    for m in c.execute("SELECT * FROM memories WHERE status IN ('active','stale') AND pinned=0").fetchall():
+        pol = policy(cfg, m["kind"])
+        if m["status"] == "active" and days_between(m["last_confirmed_at"] or m["created_at"], now) > pol["stale_after_days"]:
+            update_memory(c, m["id"], "system", "stale", None, note=f"{pol['stale_after_days']} 天未确认", at=now, status="stale")
+            stats["stale"] += 1
+        elif m["status"] == "stale" and days_between(m["status_changed_at"], now) > pol["archive_after_days"]:
+            update_memory(c, m["id"], "system", "archive", None, note=f"过期 {pol['archive_after_days']} 天", at=now, status="archived")
+            stats["archived"] += 1
+    cutoff = iso_days_before(now, cfg["pipeline"]["purge_after_days"])
+    marks = ",".join("?" * len(ARCHIVED))
+    for row in c.execute(f"SELECT id FROM memories WHERE status IN ({marks}) AND pinned=0 AND status_changed_at < ?", (*ARCHIVED, cutoff)).fetchall():
+        purge_memory(c, row["id"])
+        stats["purged"] += 1
+    return stats
+
+
+# ---- user actions ------------------------------------------------------------------------
+
+def user_action(c, mid, action, title=None, content=None):
+    m = get(c, mid)
+    if not m:
+        raise KeyError(mid)
+    if action == "delete":
+        return purge_memory(c, mid)
+    if action == "pin":
+        fields = {"pinned": 1, **({"status": "active", "last_confirmed_at": now_iso()} if m["status"] not in LIVE else {})}
+    elif action == "unpin":
+        fields = {"pinned": 0}
+    elif action == "edit":
+        fields = {"title": clean(title, 120) or m["title"], "content": clean(content) or m["content"], "user_edited": 1}
+    elif action == "archive":
+        fields = {"status": "archived"}
+    elif action in ("restore", "keep"):  # keeping a memory counts as confirming it
+        fields = {"status": "active", "last_confirmed_at": now_iso()}
+    else:
+        raise ValueError(f"unknown action {action!r}")
+    update_memory(c, mid, "user", action, None, **fields)
+
+
+def resolve_proposal(c, pid, accept: bool):
+    p = c.execute("SELECT * FROM proposals WHERE id=? AND status='pending'", (pid,)).fetchone()
+    if not p:
+        raise KeyError(pid)
+    if accept:
+        target = get(c, p["memory_id"])
+        if not target or target["status"] not in LIVE:
+            raise ValueError("目标记忆已不是有效状态")
+        payload = json.loads(p["payload"])
+        modify(c, target, p["op"], payload, payload.get("evidence") or [], payload.get("origin", "inferred"), "user", p["batch_id"])
+    c.execute("UPDATE proposals SET status=?, resolved_at=? WHERE id=?", ("accepted" if accept else "rejected", now_iso(), pid))
+
+
+def delete_session(c, sid) -> dict:
+    """Forget a session: drop its events, digests and evidence, and never index it again.
+    Memories left without any evidence go to review."""
+    c.execute("INSERT OR IGNORE INTO forgotten VALUES(?,?)", (sid, now_iso()))
+    affected = [r[0] for r in c.execute("SELECT DISTINCT memory_id FROM evidence WHERE ref=?", (sid,))]
+    c.execute("DELETE FROM evidence WHERE ref=?", (sid,))
+    for p in c.execute("SELECT id, payload FROM proposals WHERE status='pending'").fetchall():
+        if any(e.get("ref") == sid for e in json.loads(p["payload"]).get("evidence", [])):
+            c.execute("UPDATE proposals SET status='rejected', resolved_at=? WHERE id=?", (now_iso(), p["id"]))
+    for r in c.execute("SELECT id, session_ids FROM rollups").fetchall():
+        if sid in json.loads(r["session_ids"] or "[]"):
+            c.execute("DELETE FROM rollups WHERE id=?", (r["id"],))  # rebuilt later without this session
+    for table, col in (("digests", "session_id"), ("events", "session_id"), ("sessions", "id")):
+        c.execute(f"DELETE FROM {table} WHERE {col}=?", (sid,))
+    review = 0
+    for mid in affected:
+        m = get(c, mid)
+        if m and not m["pinned"] and source_count(c, mid) == 0:
+            update_memory(c, mid, "system", "review", None, note=f"证据来源会话 {sid} 已删除", status="review")
+            review += 1
+    return {"review": review}
+
+
+# ---- reading -------------------------------------------------------------------------------
+
+def list_memories(c, cfg, status="active", q="", scope="", limit=500) -> list[dict]:
+    sql, args = "SELECT * FROM memories WHERE 1=1", []
+    if status == "archived":
+        sql += f" AND status IN ({','.join('?' * len(ARCHIVED))})"
+        args += ARCHIVED
+    elif status in STATUSES:
+        sql += " AND status=?"
+        args.append(status)
+    if scope:
+        sql += " AND scope=?"
+        args.append(scope)
+    if q:
+        sql += " AND (title LIKE ? OR content LIKE ?)"
+        args += [f"%{q}%"] * 2
+    now = now_iso()
+    out = []
+    for m in c.execute(sql + " ORDER BY pinned DESC, last_confirmed_at DESC LIMIT ?", (*args, limit)):
+        n = source_count(c, m["id"])
+        out.append({**dict(m), "sources": n, "score": score(m, n, cfg, now)})
+    return out
+
+
+def memory_detail(c, cfg, mid) -> dict:
+    m = get(c, mid)
+    if not m:
+        raise KeyError(mid)
+    n = source_count(c, mid)
+    return {
+        **dict(m), "sources": n, "score": score(m, n, cfg),
+        "evidence": [dict(r) for r in c.execute("SELECT * FROM evidence WHERE memory_id=? ORDER BY observed_at DESC", (mid,))],
+        "versions": [dict(r) for r in c.execute("SELECT * FROM memory_versions WHERE memory_id=? ORDER BY id DESC", (mid,))],
+        "proposals": [dict(r) for r in c.execute("SELECT * FROM proposals WHERE memory_id=? ORDER BY id DESC", (mid,))],
+    }
+
+
+def export_markdown(c, scope="") -> str:
+    """Active memories as Markdown (how memories are used is still to be designed)."""
+    rows = c.execute("SELECT * FROM memories WHERE status='active' AND (?='' OR scope=? OR scope='global') ORDER BY scope, pinned DESC, last_confirmed_at DESC",
+                     (scope, scope)).fetchall()
+    lines, current = ["# Agent memory", ""], None
+    for r in rows:
+        if r["scope"] != current:
+            current = r["scope"]
+            lines += ["", f"## {current}", ""]
+        lines.append(f"- **{r['title']}**：{r['content']}")
+    return "\n".join(lines).strip() + "\n"
