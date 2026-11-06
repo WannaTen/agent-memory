@@ -30,8 +30,8 @@ def msg(role, text, ts=OLD):
     return {"type": role, "timestamp": ts, "cwd": "/w/proj", "message": {"role": role, "content": text}}
 
 
-def session_input(ref="claude:s1", text="用户原话：「以后都用中文回复」", observed=OLD):
-    return {"source_kind": "session", "ref": ref, "from_seq": 0, "to_seq": 3, "text": text, "observed_at": observed}
+def session_input(ref="claude:s1", text="用户原话：「以后都用中文回复」", observed=OLD, user_text="以后都用中文回复"):
+    return {"source_kind": "session", "ref": ref, "from_seq": 0, "to_seq": 3, "text": text, "observed_at": observed, "user_text": user_text}
 
 
 class CoreTest(unittest.TestCase):
@@ -62,7 +62,7 @@ class CoreTest(unittest.TestCase):
         r, m = self.add()
         self.assertEqual((r["add"], m["origin"], m["scope"], m["status"]), (1, "explicit", "global", "active"))
         ev = self.c.execute("SELECT * FROM evidence WHERE memory_id=?", (m["id"],)).fetchone()
-        self.assertEqual((ev["ref"], ev["verified"], ev["observed_at"]), ("claude:s1", 1, OLD))
+        self.assertEqual((ev["ref"], ev["verified"], ev["observed_at"]), ("claude:s1", mem.USER_WORDS, OLD))
         self.assertEqual(self.c.execute("SELECT op, actor FROM memory_versions").fetchone()[:], ("add", "model"))
 
     def test_explicit_needs_a_verified_quote_from_a_session(self):
@@ -213,7 +213,11 @@ prompt = sys.stdin.read()
 log = pathlib.Path(sys.argv[1])
 with log.open("a") as f:
     f.write(json.dumps(prompt) + "\\n")
-if "你在为 coding-agent 会话写摘要" in prompt:
+replies = json.loads(log.with_name("reply.json").read_text()) if log.with_name("reply.json").exists() else {}
+stage = next((k for k, mark in (("digest", "会话写摘要"), ("consolidate", "维护一份长期记忆")) if mark in prompt), "")
+if stage in replies:
+    out = replies[stage]
+elif "你在为 coding-agent 会话写摘要" in prompt:
     aliases = re.findall(r"^### (S\\d+)", prompt, re.M)
     out = {"digests": [{"session": a, "digest": "目标：测试\\n用户原话：「以后都用中文回复」"} for a in aliases]}
 elif "你在维护一份长期记忆" in prompt:
@@ -298,6 +302,52 @@ class PipelineTest(unittest.TestCase):
         self.assertIn("接续", [p for p in self.prompts() if "写摘要" in p][-1])
         self.assertEqual([x[0] for x in c.execute("SELECT from_seq FROM digests ORDER BY id")], [0, 4])
         self.assertEqual(mem.source_count(c, m["id"]), 1)
+        c.close()
+
+    def test_projects_follow_the_launch_directory_and_the_digest(self):
+        ws = self.src / "ws"
+        for repo in ("alpha", "beta"):
+            (ws / repo / ".git").mkdir(parents=True)
+        at = lambda r, d: {**r, "cwd": str(d)}
+        tool = {"type": "tool_use", "name": "Bash", "input": {"command": "make"}}
+        self.write_session("s1", at(msg("user", "看看 alpha"), ws), *[at(msg("assistant", [tool]), ws / "alpha")] * 3,
+                           at(msg("user", "以后都用中文回复"), ws / "alpha"), at(msg("assistant", "以后每天提交一次"), ws / "alpha"))
+        store.scan()
+        c = store.conn()
+        s = c.execute("SELECT * FROM sessions").fetchone()
+        self.assertEqual((s["project"], s["cwd"]), ("ws", str(ws)))  # where it started, not where it ended
+        self.assertEqual(pipeline.digest_projects(c, s, [], "nope"), ["ws"])
+        self.assertEqual(pipeline.digest_projects(c, s, [], "beta"), ["beta", "ws"])
+
+        (self.src / "reply.json").write_text(json.dumps({
+            "digest": {"digests": [{"session": "S1", "project": "alpha", "digest": "目标：改 alpha\n用户原话：「以后都用中文回复」「以后每天提交一次」"}]},
+            "consolidate": {"ops": [
+                {"op": "add", "scope": "project:bogus", "content": "用中文回复", "origin": "explicit", "evidence": [{"input": "D1", "quote": "「以后都用中文回复」"}]},
+                {"op": "add", "scope": "project:beta", "content": "每天提交", "origin": "explicit", "evidence": [{"input": "D1", "quote": "「以后每天提交一次」"}]}]},
+        }, ensure_ascii=False))
+        cfg = store.config()
+        self.assertEqual(pipeline.digest_step(cfg, "manual"), {"sessions": 1, "digests": 1, "skipped": 0})
+        self.assertIn("project=ws · 涉及：alpha", self.prompts()[-1])
+        d = c.execute("SELECT * FROM digests").fetchone()
+        self.assertEqual((d["project"], json.loads(d["projects"])), ("alpha", ["alpha", "ws"]))
+
+        pipeline.consolidate_step(cfg, "manual")
+        rows = {m["content"]: m for m in c.execute("SELECT * FROM memories")}
+        self.assertIn("project=alpha · 涉及：ws", self.prompts()[-1])
+        self.assertEqual((rows["用中文回复"]["scope"], rows["用中文回复"]["origin"]), ("project:alpha", "explicit"))
+        # quoted in the digest as the user's, but only the assistant said it
+        self.assertEqual((rows["每天提交"]["scope"], rows["每天提交"]["origin"]), ("project:alpha", "inferred"))
+        verified = {e["quote"]: e["verified"] for e in c.execute("SELECT * FROM evidence")}
+        self.assertEqual(sorted(verified.values()), [mem.IN_INPUT, mem.USER_WORDS])
+
+        self.write_session("s1", at(msg("user", "跑一下测试"), ws), at(msg("user", "好了"), ws))
+        store.scan()
+        (self.src / "reply.json").write_text(json.dumps({"digest": {"digests": [{"session": "S1", "skip": True}]}}))
+        self.assertEqual(pipeline.digest_step(cfg, "manual"), {"sessions": 1, "digests": 0, "skipped": 1})
+        self.assertIn("前文摘要：\n目标：改 alpha", self.prompts()[-1])
+        self.assertEqual(c.execute("SELECT COUNT(*) FROM digests").fetchone()[0], 1)
+        self.assertEqual(c.execute("SELECT digested_seq FROM sessions").fetchone()[0], 7)
+        self.assertIsNone(pipeline.digest_step(cfg, "manual"))
         c.close()
 
     def test_sessions_in_progress_wait(self):
@@ -387,6 +437,47 @@ class PipelineTest(unittest.TestCase):
         c = store.conn()
         self.assertEqual(len(pipeline.pending_inputs(c)), 1)
         self.assertEqual(c.execute("SELECT status FROM batches ORDER BY id DESC").fetchone()[0], "error")
+        c.close()
+
+
+class NamingTest(unittest.TestCase):
+    def setUp(self):
+        shutil.rmtree(store.DATA, ignore_errors=True)
+        self.root = TMP / self.id().rsplit(".", 1)[1]
+        shutil.rmtree(self.root, ignore_errors=True)
+        store._project_cache.clear()
+
+    def test_project_name_prefers_git_root_then_skips_generic_dirs(self):
+        (self.root / "orca" / ".git").mkdir(parents=True)
+        (self.root / "orca" / "src" / "main" / "runtime").mkdir(parents=True)
+        (self.root / "ctx-bench" / "docs").mkdir(parents=True)
+        self.assertEqual(store.project_name(str(self.root / "orca" / "src" / "main" / "runtime")), "orca")
+        self.assertEqual(store.project_name(str(self.root / "ctx-bench" / "docs")), "ctx-bench")
+        self.assertEqual(store.project_name(str(self.root / "ctx-bench")), "ctx-bench")
+        self.assertEqual(store.project_name("/somewhere/not/here"), "here")
+
+    def test_title_from_relayed_messages(self):
+        relayed = '<paseo-system version="1" kind="agent-message" source-agent-title="参谋长">\n任务：追加一行 &quot;from codex&quot;\n\n目标：先确认\n</paseo-system>'
+        handoff = "<chat-history-summary>\nChat history from a previous Paseo agent.\nSource agent: 比较 orca 和 paseo\n[User] 你好"
+        self.assertEqual(store.title_from(relayed), '任务：追加一行 "from codex"')
+        self.assertEqual(store.title_from(handoff), "比较 orca 和 paseo")
+        self.assertEqual(store.title_from("修一下登录 bug"), "修一下登录 bug")
+
+    def test_renamed_project_carries_memories(self):
+        cwd = self.root / "ctx-bench" / "docs"
+        cwd.mkdir(parents=True)
+        c = store.conn()
+        c.execute("INSERT INTO sessions(id, source, project, cwd, title) VALUES('claude:s', 'claude', 'docs', ?, '<paseo-system x=\"1\">')", (str(cwd),))
+        c.execute("INSERT INTO events(id, session_id, seq, sub, ts, role, kind, body) VALUES('claude:s:0:0', 'claude:s', 0, 0, '', 'user', 'message', '<paseo-system x=\"1\">\n任务：写实验计划\n</paseo-system>')")
+        c.execute("INSERT INTO digests(session_id, project, from_seq, to_seq, body) VALUES('claude:s', 'docs', 0, 0, 'x')")
+        mid = mem.create_memory(c, "model", "add", None, scope="project:docs", content="实验计划在 docs 里")
+        stats = store.refresh_derived(c)
+        self.assertEqual(stats, {"renamed": 1, "retitled": 1})
+        self.assertEqual(tuple(c.execute("SELECT project, title FROM sessions").fetchone()), ("ctx-bench", "任务：写实验计划"))
+        self.assertEqual(c.execute("SELECT project FROM digests").fetchone()[0], "ctx-bench")
+        self.assertEqual(mem.get(c, mid)["scope"], "project:ctx-bench")
+        self.assertEqual(c.execute("SELECT op, actor FROM memory_versions ORDER BY id DESC").fetchone()[:], ("rescope", "system"))
+        self.assertEqual(store.refresh_derived(c), {"renamed": 0, "retitled": 0})
         c.close()
 
 

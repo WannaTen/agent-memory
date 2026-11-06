@@ -44,5 +44,6 @@
 表结构和记忆的更新、压缩、删除规则见 [docs/memory-design.md](docs/memory-design.md)。要点：
 
 - `sessions.last_seq` / `digested_seq`：摘要进度，按记录序号（JSONL 行号）记录。Rebuild index 不会清掉这个进度。
-- `events`：只存裁剪后的正文，不存原始记录；需要追溯时用 `source_path` 加行号回到原文件。
+- `events`：只存裁剪后的正文和当时的工作目录，不存原始记录；需要追溯时用 `source_path` 加行号回到原文件。
+- `sessions.cwd` / `project`：会话的启动目录及其项目。摘要各自记录归属项目（`digests.project`）和涉及的项目（`digests.projects`）。
 - `evidence`、`memory_versions`：只追加，每条记忆可以追溯到具体会话的行号范围和原话。

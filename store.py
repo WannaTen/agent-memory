@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import hashlib
+import html
 import json
 import os
+import re
 import shlex
 import sqlite3
 import subprocess
@@ -75,11 +77,12 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS source_snapshots(source TEXT PRIMARY KEY, fingerprint TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY, source TEXT, source_path TEXT, project TEXT, cwd TEXT, title TEXT,
   started_at TEXT, updated_at TEXT, event_count INTEGER DEFAULT 0, last_seq INTEGER DEFAULT -1, digested_seq INTEGER DEFAULT -1);
-CREATE TABLE IF NOT EXISTS events(id TEXT PRIMARY KEY, session_id TEXT, seq INTEGER, sub INTEGER, ts TEXT, role TEXT, kind TEXT, body TEXT);
+CREATE TABLE IF NOT EXISTS events(id TEXT PRIMARY KEY, session_id TEXT, seq INTEGER, sub INTEGER, ts TEXT, role TEXT, kind TEXT, body TEXT,
+  cwd TEXT);
 CREATE TABLE IF NOT EXISTS cursors(path TEXT PRIMARY KEY, inode INTEGER, size INTEGER, mtime REAL, offset INTEGER, next_seq INTEGER, state TEXT, updated_at TEXT);
 CREATE TABLE IF NOT EXISTS forgotten(session_id TEXT PRIMARY KEY, forgotten_at TEXT);
 CREATE TABLE IF NOT EXISTS digests(id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT, project TEXT, from_seq INTEGER, to_seq INTEGER,
-  ts_start TEXT, ts_end TEXT, body TEXT, batch_id INTEGER, created_at TEXT, consumed_at TEXT);
+  ts_start TEXT, ts_end TEXT, body TEXT, batch_id INTEGER, created_at TEXT, consumed_at TEXT, projects TEXT);
 CREATE TABLE IF NOT EXISTS imports(id TEXT PRIMARY KEY, source TEXT, path TEXT, project TEXT, title TEXT, body TEXT, origin_session TEXT,
   hash TEXT, updated_at TEXT, consumed_hash TEXT, removed_at TEXT);
 CREATE TABLE IF NOT EXISTS memories(id TEXT PRIMARY KEY, kind TEXT, scope TEXT, title TEXT, content TEXT, status TEXT, origin TEXT,
@@ -184,10 +187,13 @@ def conn() -> sqlite3.Connection:
     c.row_factory = sqlite3.Row
     c.execute("PRAGMA journal_mode=WAL")
     c.executescript(SCHEMA)
-    columns = {t: {r[1] for r in c.execute(f"PRAGMA table_info({t})")} for t in ("sessions", "memories")}
+    columns = {t: {r[1] for r in c.execute(f"PRAGMA table_info({t})")} for t in ("sessions", "memories", "events", "digests")}
     if "digested_seq" not in columns["sessions"] or "scope" not in columns["memories"]:
         c.close()
         raise RuntimeError(f"{DB} 是旧版数据库，请删除后重新扫描")
+    for table, column in (("events", "cwd"), ("digests", "projects")):
+        if column not in columns[table]:
+            c.execute(f"ALTER TABLE {table} ADD COLUMN {column} TEXT")
     return c
 
 
@@ -202,15 +208,81 @@ def is_forgotten(c, key) -> bool:
 
 # ---- writing sessions -------------------------------------------------------
 
-def add_events(c, key, seq, events, ts):
+def add_events(c, key, seq, events, ts, cwd=None, rid=None):
+    """cwd is where the agent was when the record was written; agents that cd keep changing it."""
     for j, (kind, role, body) in enumerate(events):
-        c.execute("INSERT OR REPLACE INTO events VALUES(?,?,?,?,?,?,?,?)", (f"{key}:{seq}:{j}", key, seq, j, ts, role, kind, body))
+        c.execute("INSERT OR REPLACE INTO events(id, session_id, seq, sub, ts, role, kind, body, cwd) VALUES(?,?,?,?,?,?,?,?,?)",
+                  (f"{key}:{seq if rid is None else rid}:{j}", key, seq, j, ts, role, kind, body, cwd or None))
 
 
 def drop_session(c, key):
     """Remove a session's index rows so it can be rebuilt; digests and evidence are history and stay."""
     c.execute("DELETE FROM events WHERE session_id=?", (key,))
     c.execute("DELETE FROM sessions WHERE id=?", (key,))
+
+
+# Directory names that say what a folder is for, not which project it belongs to.
+GENERIC_DIRS = {"doc", "docs", "src", "lib", "app", "apps", "packages", "pkg", "internal", "cmd", "bin", "test", "tests",
+                "scripts", "web", "frontend", "backend", "server", "client", "examples"}
+TAG = re.compile(r"</?[A-Za-z][\w:-]*(?:\s[^<>]*)?>")
+_project_cache: dict[str, str] = {}  # cleared on every scan, so a repository created later is picked up
+
+
+def project_name(cwd: str) -> str:
+    """The project a session ran in: its git repository, else its directory, skipping generic names like docs or src."""
+    if cwd in _project_cache:
+        return _project_cache[cwd]
+    path = Path(cwd)
+    name = ""
+    for d in (path, *path.parents):
+        if d == d.parent:
+            break
+        try:
+            if (d / ".git").exists():
+                name = d.name
+                break
+        except OSError:
+            break
+    if not name:
+        while path.name.lower() in GENERIC_DIRS and path.parent != path:
+            path = path.parent
+        name = path.name or str(cwd)
+    _project_cache[cwd] = name
+    return name
+
+
+def title_from(body: str) -> str:
+    """A title from a user message. Messages relayed by other agents come wrapped in tags such as
+    <paseo-system ...>; the title is the first line of what they carry."""
+    lines = [line.strip() for line in TAG.sub("\n", html.unescape(body or "")).splitlines() if line.strip()]
+    for line in lines:
+        if line.lower().startswith("source agent:"):
+            return line.split(":", 1)[1].strip()
+    return next((line for line in lines if not line.lower().startswith("chat history from")), "")
+
+
+def session_title(c, key) -> str:
+    for (body,) in c.execute("SELECT body FROM events WHERE session_id=? AND role='user' AND kind='message' ORDER BY seq, sub LIMIT 5", (key,)):
+        if title := title_from(body):
+            return title
+    return ""
+
+
+def launch_cwd(c, key) -> str:
+    """The directory the session started in, which names its project; later cds do not move it."""
+    row = c.execute("SELECT cwd FROM events WHERE session_id=? AND COALESCE(cwd, '') != '' ORDER BY seq, sub LIMIT 1", (key,)).fetchone()
+    return row[0] if row else ""
+
+
+def projects_touched(c, key, from_seq, to_seq, min_share=0.1, limit=4) -> list[str]:
+    """Projects the agent worked in between two records, most events first."""
+    counts = {}
+    for (cwd, n) in c.execute("SELECT cwd, COUNT(*) FROM events WHERE session_id=? AND seq BETWEEN ? AND ? AND COALESCE(cwd, '') != '' GROUP BY cwd",
+                              (key, from_seq, to_seq)):
+        name = project_name(cwd)
+        counts[name] = counts.get(name, 0) + n
+    total = sum(counts.values())
+    return [p for p, n in sorted(counts.items(), key=lambda kv: -kv[1]) if n >= total * min_share][:limit]
 
 
 def refresh_session(c, key, source, source_path, meta, fallback_project, fallback_ts=""):
@@ -221,12 +293,10 @@ def refresh_session(c, key, source, source_path, meta, fallback_project, fallbac
     if not count and not old:
         return
     old = dict(old) if old else {}
-    cwd = str(meta.get("cwd") or old.get("cwd") or "")
-    title = meta.get("title") or old.get("title")
-    if not title:
-        row = c.execute("SELECT body FROM events WHERE session_id=? AND role='user' AND kind='message' ORDER BY seq, sub LIMIT 1", (key,)).fetchone()
-        title = row[0] if row else key.split(":", 1)[1]
-    project = Path(cwd).name if cwd else old.get("project") or fallback_project
+    cwd = launch_cwd(c, key) or str(old.get("cwd") or meta.get("cwd") or "")
+    title = meta.get("title") or (old.get("title") if not str(old.get("title") or "").startswith("<") else "")
+    title = title or session_title(c, key) or key.split(":", 1)[1]
+    project = project_name(cwd) if cwd else old.get("project") or fallback_project
     c.execute("""INSERT INTO sessions(id, source, source_path, project, cwd, title, started_at, updated_at, event_count, last_seq)
                  VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET source_path=excluded.source_path, project=excluded.project,
                  cwd=excluded.cwd, title=excluded.title, started_at=excluded.started_at, updated_at=excluded.updated_at,
@@ -300,11 +370,13 @@ def scan_jsonl_file(c, source, kind, root, path, trim, mapping, stats):
                 continue
             m, events, ts = parse_record(kind, obj, state, trim, mapping)
             meta.update(m)
+            if m.get("cwd"):
+                state["cwd"] = str(m["cwd"])
             if in_agent_workdir(meta.get("cwd")):
                 state["skip"] = "memory agent session"
             if state.get("skip"):
                 break
-            add_events(c, key, line_seq, events, ts)
+            add_events(c, key, line_seq, events, ts, state.get("cwd"))
             stats["events"] += len(events)
     if state.get("skip"):
         drop_session(c, key)
@@ -340,7 +412,7 @@ def scan_json_file(c, source, root, path, trim, mapping, stats):
             drop_session(c, key)
             stats["skipped"] += 1
             break
-        add_events(c, key, i, events, ts)
+        add_events(c, key, i, events, ts, meta.get("cwd"))
         stats["events"] += len(events)
     else:
         refresh_session(c, key, source, path, meta, path.parent.name, file_ts(st))
@@ -399,8 +471,7 @@ def scan_command(c, source, spec, trim, mapping, stats):
         if state.get("skip") or not events:
             continue
         seq = c.execute("SELECT COALESCE(MAX(seq), -1) + 1 FROM events WHERE session_id=?", (key,)).fetchone()[0]
-        for j, (kind, role, body) in enumerate(events):
-            c.execute("INSERT INTO events VALUES(?,?,?,?,?,?,?,?)", (f"{key}:{rid}:{j}", key, seq, j, ts or now_iso(), role, kind, body))
+        add_events(c, key, seq, events, ts or now_iso(), meta.get("cwd"), rid)
         stats["events"] += len(events)
         touched.setdefault(key, {}).update(meta)
     for key, meta in touched.items():
@@ -435,7 +506,7 @@ def scan_devin(c, source, path, trim, stats):
                 raw = n["chat_message"] if "chat_message" in nk else json.dumps(dict(n))
                 o = loads_dict(raw) or {"content": raw}
                 _, events, ts = parse_record("devin", o, {}, trim)
-                add_events(c, key, i, events, ts or norm_ts(n["created_at"] if "created_at" in nk else ""))
+                add_events(c, key, i, events, ts or norm_ts(n["created_at"] if "created_at" in nk else ""), meta.get("cwd"))
                 stats["events"] += len(events)
             refresh_session(c, key, source, path, meta, source, norm_ts(mtime))
     finally:
@@ -537,6 +608,46 @@ def source_fingerprint(spec, trim):
     return hashlib.sha256(json.dumps([spec, trim, files], sort_keys=True).encode()).hexdigest()
 
 
+def rescope_memories(c, old: str, new: str):
+    """Move a renamed project's memories to the new scope, with a version row for each (memory.py builds on store.py)."""
+    now = now_iso()
+    for m in c.execute("SELECT * FROM memories WHERE scope=?", (f"project:{old}",)).fetchall():
+        before = dict(m)
+        c.execute("UPDATE memories SET scope=?, updated_at=? WHERE id=?", (f"project:{new}", now, m["id"]))
+        after = dict(c.execute("SELECT * FROM memories WHERE id=?", (m["id"],)).fetchone())
+        c.execute("INSERT INTO memory_versions(memory_id, op, actor, batch_id, before, after, note, created_at) VALUES(?,?,?,?,?,?,?,?)",
+                  (m["id"], "rescope", "system", None, json.dumps(before, ensure_ascii=False), json.dumps(after, ensure_ascii=False),
+                   f"项目 {old} 更名为 {new}", now))
+
+
+def refresh_derived(c) -> dict:
+    """Re-derive project names and tag-wrapped titles of indexed sessions when the rules change.
+    A project renamed as a whole carries its digests, imports, work logs and memory scopes along."""
+    stats, renames = {"renamed": 0, "retitled": 0}, {}
+    for s in c.execute("SELECT id, cwd, project, title FROM sessions").fetchall():
+        cwd = launch_cwd(c, s["id"]) or s["cwd"]
+        if cwd != s["cwd"]:
+            c.execute("UPDATE sessions SET cwd=? WHERE id=?", (cwd, s["id"]))
+        if cwd and (new := project_name(cwd)) != s["project"]:
+            c.execute("UPDATE sessions SET project=? WHERE id=?", (new, s["id"]))
+            # digests the model attributed to another project keep it
+            c.execute("UPDATE digests SET project=? WHERE session_id=? AND project IS ?", (new, s["id"], s["project"]))
+            renames.setdefault(s["project"], set()).add(new)
+            stats["renamed"] += 1
+        if str(s["title"] or "").startswith("<") and (title := session_title(c, s["id"])):
+            c.execute("UPDATE sessions SET title=? WHERE id=?", (clip(" ".join(title.split()), 160), s["id"]))
+            stats["retitled"] += 1
+    for old, news in renames.items():
+        if not old or len(news) != 1 or c.execute("SELECT 1 FROM sessions WHERE project=? UNION SELECT 1 FROM digests WHERE project=?",
+                                                  (old, old)).fetchone():
+            continue  # split across projects, or still in use: leave memories where they are
+        new = news.pop()
+        c.execute("UPDATE imports SET project=? WHERE project=?", (new, old))
+        c.execute("UPDATE OR REPLACE rollups SET project=? WHERE project=?", (new, old))
+        rescope_memories(c, old, new)
+    return stats
+
+
 def scan(reindex: bool = False) -> dict:
     """Index new content from every enabled source. reindex drops events and cursors first
     (e.g. after changing trim settings) but keeps sessions' digest progress."""
@@ -544,6 +655,7 @@ def scan(reindex: bool = False) -> dict:
         cfg = config()
         stats = {"sources": 0, "files": 0, "events": 0, "skipped": 0, "imports": 0, "unchanged_sources": 0, "errors": []}
         c = conn()
+        _project_cache.clear()
         try:
             if reindex:
                 c.execute("DELETE FROM events")
@@ -569,7 +681,8 @@ def scan(reindex: bool = False) -> dict:
                 c.commit()
             if reindex:
                 c.execute("DELETE FROM sessions WHERE id NOT IN (SELECT DISTINCT session_id FROM events)")
-                c.commit()
+            stats.update(refresh_derived(c))
+            c.commit()
         finally:
             c.close()
         stats["unchanged"] = stats["sources"] == stats["unchanged_sources"] and not stats["errors"]

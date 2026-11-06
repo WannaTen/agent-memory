@@ -125,8 +125,19 @@ def purge_memory(c, mid):
 
 # ---- applying model operations ----------------------------------------------------
 
+UNVERIFIED, IN_INPUT, USER_WORDS = 0, 1, 2  # evidence.verified
+
+
+def user_said(quote, user_text) -> bool:
+    """The 「」 parts of a quote, or the whole quote, appear in what the user typed."""
+    parts = re.findall(r"「([^」]+)」", quote) or [quote]
+    have = norm_text(user_text)
+    return bool(have) and all((n := norm_text(x.rstrip("…"))) and n in have for x in parts)
+
+
 def resolve_evidence(raw, inputs: dict) -> list[dict]:
-    """Keep evidence that cites a known input; a quote found in that input counts as verified."""
+    """Keep evidence that cites a known input. A quote found in that input is verified; one also
+    found in the user's own messages of that session range counts as the user's words."""
     out = []
     for e in raw if isinstance(raw, list) else []:
         if not isinstance(e, dict) or str(e.get("input") or "") not in inputs:
@@ -134,14 +145,30 @@ def resolve_evidence(raw, inputs: dict) -> list[dict]:
         inp = inputs[str(e["input"])]
         quote = clean(e.get("quote"), 300)
         needle = norm_text(quote.rstrip("…"))
-        out.append({**inp, "quote": quote, "verified": bool(needle) and needle in norm_text(inp["text"])})
+        level = IN_INPUT if needle and needle in norm_text(inp["text"]) else UNVERIFIED
+        if level and user_said(quote, inp.get("user_text")):
+            level = USER_WORDS
+        out.append({**inp, "quote": quote, "verified": level})
     return out
 
 
 def decide_origin(claimed, evidence) -> str:
-    """explicit needs at least one verified quote from a session; imported evidence alone is inferred."""
-    ok = any(e["verified"] and e["source_kind"] == "session" for e in evidence)
+    """explicit needs a quote found in the user's own messages; a digest's say-so or imported evidence is inferred."""
+    ok = any(e["verified"] == USER_WORDS and e["source_kind"] == "session" for e in evidence)
     return "explicit" if claimed == "explicit" and ok else "inferred"
+
+
+def decide_scope(claimed, evidence) -> str:
+    """A project scope must name a project the evidence came from; otherwise use the first input's project."""
+    scope = norm_scope(claimed)
+    if scope == "global":
+        return scope
+    if not any("projects" in e for e in evidence):
+        return scope
+    allowed = [p for e in evidence for p in e.get("projects") or ()]
+    if scope[8:] in allowed:
+        return scope
+    return f"project:{allowed[0]}" if allowed else "global"
 
 
 def protected(target, origin) -> str | None:
@@ -219,7 +246,7 @@ def apply_one(c, cfg, op, inputs, mem_aliases, batch_id, stats):
         if not change["content"]:
             raise Rejected("add 缺少内容")
         kind = op.get("kind") if op.get("kind") in cfg["memory_policies"] else "default"
-        scope = norm_scope(op.get("scope"))
+        scope = decide_scope(op.get("scope"), evidence)
         change["title"] = change["title"] or clip(change["content"], 60)
         target = None
         if policy(cfg, kind)["singleton"]:

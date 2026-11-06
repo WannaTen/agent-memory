@@ -10,46 +10,64 @@ import itertools
 import json
 import threading
 from datetime import timedelta
+from pathlib import Path
 
 import memory as mem
 from adapters import MEMORY_AGENT_MARK, clip, now_iso, redact
 from agent import run_agent
-from store import config, conn, since_cutoff
+from store import config, conn, project_name, projects_touched, since_cutoff
 
 TOOL_RUN_CHARS = 300
+PREVIOUS_DIGEST_CHARS = 1500
 MEMORY_CONTEXT_CHARS = 30000
 COMPACT_CONTEXT_CHARS = 60000
 ROLLUPS_PER_RUN = 10
 
 DIGEST_PROMPT = MEMORY_AGENT_MARK + """
-你在为 coding-agent 会话写摘要，供之后整理长期记忆使用。会话已预先裁剪：工具输出和推理已删除，→ 开头是工具调用摘要，✗ 开头是失败的工具调用。
+你在为 coding-agent 会话写摘要，供之后整理长期记忆和写工作日志使用。会话已预先裁剪：工具输出和推理已删除，→ 开头是工具调用摘要，✗ 开头是失败的工具调用。
+每个会话的标题行给出启动目录所在的项目（project）和实际工作过的项目（涉及）。标注“接续”的会话附有前文摘要，只总结新出现的部分，不要重复前文。
 
-对每个会话写一段中文摘要，5–10 行，只写会话里实际发生的事，不推测：
-- 目标：用户想做什么
-- 结果：做成了什么，停在哪里
-- 决定：做出的选择及理由
-- 问题：遇到的问题和解决办法
-- 遗留：没完成或等用户决定的事
-- 用户原话：用户明确表达的要求、偏好、纠正或决定，用「」逐字引用
-没有内容的项省略。标注“接续”的会话只总结新出现的部分。不要写入密钥、密码、token。
+对每个会话给出：
+- project：这段内容主要在做哪个项目。优先从标题行的项目里选；工作在启动目录下的某个子项目里进行时，写那个子目录名；跨多个项目或不针对具体项目时，用启动目录的项目。
+- skip：只是测试、试运行或简单问答，以后不需要知道任何内容时为 true，此时不写 digest。拿不准就写摘要。
+- digest：一段中文摘要，5–10 行，只写会话里实际发生的事，不推测：
+  - 目标：用户想做什么
+  - 结果：做成了什么，停在哪里
+  - 决定：做出的选择及理由。写清是用户决定的，还是助手提出、用户同意的；助手提议而用户没有表态的不算决定
+  - 问题：遇到的问题和解决办法
+  - 遗留：没完成或等用户决定的事
+  - 用户原话：用户明确表达的要求、偏好、纠正或决定，用「」逐字引用用户消息里的原文，不改写、不拼接
+  没有内容的项省略。不要写入密钥、密码、token。
 
-只输出 JSON：{"digests":[{"session":"S1","digest":"..."}]}
+只输出 JSON：{"digests":[{"session":"S1","project":"项目名","skip":false,"digest":"..."}]}
 """
 
 CONSOLIDATE_PROMPT = MEMORY_AGENT_MARK + """
 你在维护一份长期记忆。下面是已有的相关记忆（M 开头），以及新的输入：会话摘要（D 开头）和其他 agent 自己记下的记忆（X 开头）。
-请根据输入输出对记忆的操作：
-- add：输入里有值得长期记住的新信息。一次性的执行细节、临时调试过程不要记。
+
+长期记忆只收以后的会话还用得上的信息：
+- 用户的要求、偏好和纠正，以后遇到同类情况仍然适用
+- 做出的决定及理由，包括否定过的方案
+- 不看代码和 git 记录就无法知道的事实：环境、工具、账号、外部位置、约定
+不要记：
+- 进度和状态，例如测试通过数、是否已提交、“截至某日尚未完成”。这些属于工作日志
+- 能直接从代码、文档或 git 历史里读到的实现细节
+- 一次性任务的执行过程、临时调试步骤、测试会话
+- 助手提出而用户没有采纳的建议
+- 与工作无关的个人生活信息
+
+根据输入输出对记忆的操作：
+- add：新的、值得长期记住的信息。
 - confirm：已有记忆在输入里再次得到印证，内容不变。
 - revise：补充或修正已有记忆的细节，给出完整的新内容。
 - supersede：输入与已有记忆冲突，给出取而代之的新内容。
-- retire：已有记忆不再成立，例如事项已完成。
+- retire：已有记忆不再成立，例如方案已放弃、描述的状态已经过去，或它本来就属于上面“不要记”的内容。
 规则：
 - 只依据输入，不编造；不写密钥、密码、token。
 - 每条记忆只陈述一件事，脱离上下文也能看懂；日期写成绝对日期。
 - 每个操作都必须带 evidence：[{"input":"D1","quote":"..."}]，quote 逐字摘自该输入。
-- origin：证据是用户亲口说的话（摘要里用「」引用的原话）为 explicit，否则为 inferred。
-- scope：只和某个项目有关用 "project:<项目名>"（项目名照抄输入里的 project），否则用 "global"。
+- origin：证据是用户原话（摘要里用「」引用的内容），并且记忆没有超出原话的意思，为 explicit；否则为 inferred。
+- scope：用户对 agent 工作方式的通用要求用 "global"，即使是在某个项目里说的；只对某个项目成立的用 "project:<项目名>"，项目名只能取自证据所在输入标题行的 project 或“涉及”。
 - kind 只能是：{kinds}
 - 没有需要做的就输出空列表。
 
@@ -187,7 +205,11 @@ def build_digest_batch(c, sessions, budget):
         if not rows:
             continue
         alias = f"S{len(picked) + 1}"
-        head = f"### {alias} · {s['source']} · project={s['project'] or '-'}" + (" · 接续" if s["digested_seq"] >= 0 else "")
+        touched = [p for p in projects_touched(c, s["id"], rows[0]["seq"], rows[-1]["seq"]) if p != s["project"]]
+        head = f"### {alias} · {s['source']} · project={s['project'] or '-'}" + (f" · 涉及：{'、'.join(touched)}" if touched else "")
+        if s["digested_seq"] >= 0:
+            prev = c.execute("SELECT body FROM digests WHERE session_id=? ORDER BY to_seq DESC LIMIT 1", (s["id"],)).fetchone()
+            head += " · 接续" + (f"\n前文摘要：\n{clip(prev['body'], PREVIOUS_DIGEST_CHARS)}\n新内容：" if prev else "")
         room -= len(head) + 2
         lines, last, ts_end = [], None, ""
         for seq, text, ts in context_units(rows):
@@ -201,12 +223,28 @@ def build_digest_batch(c, sessions, budget):
             last, ts_end = seq, ts
         if not lines:
             break
-        picked.append({"alias": alias, "session": s, "from_seq": rows[0]["seq"], "to_seq": last,
+        picked.append({"alias": alias, "session": s, "from_seq": rows[0]["seq"], "to_seq": last, "touched": touched,
                        "ts_start": rows[0]["ts"], "ts_end": ts_end or s["updated_at"]})
         blocks.append(head + "\n" + "\n".join(lines))
         if room <= 0:
             break
     return picked, blocks
+
+
+def digest_projects(c, s, touched, claimed) -> list[str]:
+    """The project a digest is filed under, first, then the others it touched. The model's choice
+    stands only if the session worked there, it is a folder under the launch directory, or it is a known project."""
+    allowed = [p for p in dict.fromkeys([s["project"], *touched]) if p]
+    name = str(claimed or "").strip().removeprefix("project:").strip()
+    if name and name not in allowed:
+        child = Path(s["cwd"] or "") / name
+        if s["cwd"] and "/" not in name and name not in (".", "..") and child.is_dir():
+            name = project_name(str(child))
+        elif not c.execute("SELECT 1 FROM sessions WHERE project=? UNION SELECT 1 FROM digests WHERE project=?", (name, name)).fetchone():
+            name = ""
+    if not name:
+        return allowed
+    return [name, *(p for p in allowed if p != name)]
 
 
 def digest_step(cfg, trigger) -> dict | None:
@@ -220,19 +258,25 @@ def digest_step(cfg, trigger) -> dict | None:
         def work(bid):
             result = run_agent(cfg["digest_agent_command"] or cfg["memory_agent_command"], stage_prompt(cfg, "digest", DIGEST_PROMPT) + "\n" + "\n\n".join(blocks),
                                cfg["memory_agent_timeout_seconds"])
-            texts = {str(d.get("session")): str(d.get("digest") or "").strip() for d in result.get("digests") or [] if isinstance(d, dict)}
-            done = 0
+            answers = {str(d.get("session")): d for d in result.get("digests") or [] if isinstance(d, dict)}
+            done = skipped = 0
             for p in picked:
-                body = texts.get(p["alias"])
+                d, s = answers.get(p["alias"]) or {}, p["session"]
+                body = str(d.get("digest") or "").strip()
+                if d.get("skip") is True and not body:
+                    c.execute("UPDATE sessions SET digested_seq=? WHERE id=?", (p["to_seq"], s["id"]))
+                    skipped += 1
+                    continue
                 if not body:
                     continue
-                s = p["session"]
-                c.execute("""INSERT INTO digests(session_id, project, from_seq, to_seq, ts_start, ts_end, body, batch_id, created_at)
-                             VALUES(?,?,?,?,?,?,?,?,?)""",
-                          (s["id"], s["project"], p["from_seq"], p["to_seq"], p["ts_start"], p["ts_end"], redact(clip(body, 4000)), bid, now_iso()))
+                projects = digest_projects(c, s, p["touched"], d.get("project"))
+                c.execute("""INSERT INTO digests(session_id, project, projects, from_seq, to_seq, ts_start, ts_end, body, batch_id, created_at)
+                             VALUES(?,?,?,?,?,?,?,?,?,?)""",
+                          (s["id"], projects[0] if projects else s["project"], json.dumps(projects, ensure_ascii=False), p["from_seq"],
+                           p["to_seq"], p["ts_start"], p["ts_end"], redact(clip(body, 4000)), bid, now_iso()))
                 c.execute("UPDATE sessions SET digested_seq=? WHERE id=?", (p["to_seq"], s["id"]))
                 done += 1
-            return {"sessions": len(picked), "digests": done}
+            return {"sessions": len(picked), "digests": done, "skipped": skipped}
 
         return in_batch(c, "digest", trigger, work)
     finally:
@@ -245,15 +289,23 @@ def pending_inputs(c) -> list[dict]:
     """Unconsumed digests and changed imports, oldest first."""
     items = []
     for d in c.execute("SELECT d.*, s.source FROM digests d LEFT JOIN sessions s ON s.id=d.session_id WHERE d.consumed_at IS NULL"):
-        items.append({"type": "digest", "row": d, "observed_at": d["ts_end"] or d["created_at"], "project": d["project"] or "",
-                      "header": f"会话摘要 · {d['source'] or '-'} · project={d['project'] or '-'} · {(d['ts_end'] or '')[:10]}",
+        projects = [p for p in dict.fromkeys([d["project"], *json.loads(d["projects"] or "[]")]) if p]  # project wins after a rename
+        also = f" · 涉及：{'、'.join(projects[1:])}" if len(projects) > 1 else ""
+        items.append({"type": "digest", "row": d, "observed_at": d["ts_end"] or d["created_at"], "projects": projects,
+                      "header": f"会话摘要 · {d['source'] or '-'} · project={d['project'] or '-'}{also} · {(d['ts_end'] or '')[:10]}",
                       "text": d["body"]})
     for x in c.execute("SELECT * FROM imports WHERE removed_at IS NULL AND (consumed_hash IS NULL OR consumed_hash != hash)"):
-        items.append({"type": "import", "row": x, "observed_at": x["updated_at"], "project": x["project"] or "",
+        items.append({"type": "import", "row": x, "observed_at": x["updated_at"], "projects": [x["project"]] if x["project"] else [],
                       "header": f"{x['source']} 的记忆 · project={x['project'] or '-'} · 修改于 {(x['updated_at'] or '')[:10]}",
                       "text": f"{x['title']}\n{x['body']}"})
     items.sort(key=lambda i: i["observed_at"] or "")
     return items
+
+
+def user_text(c, session_id, from_seq, to_seq) -> str:
+    """What the user actually typed in a digested range, to check quotes claimed as theirs."""
+    return "\n".join(r[0] for r in c.execute("SELECT body FROM events WHERE session_id=? AND role='user' AND kind='message' AND seq BETWEEN ? AND ?",
+                                                (session_id, from_seq, to_seq)))
 
 
 def memory_context(c, cfg, scopes):
@@ -291,13 +343,14 @@ def consolidate_step(cfg, trigger) -> dict | None:
             alias = ("D" if it["type"] == "digest" else "X") + str(counters[it["type"]])
             row = it["row"]
             inputs[alias] = {"source_kind": "session", "ref": row["session_id"], "from_seq": row["from_seq"], "to_seq": row["to_seq"],
-                             "text": it["text"], "observed_at": it["observed_at"]} if it["type"] == "digest" else \
+                             "text": it["text"], "observed_at": it["observed_at"], "projects": it["projects"],
+                             "user_text": user_text(c, row["session_id"], row["from_seq"], row["to_seq"])} if it["type"] == "digest" else \
                             {"source_kind": "import", "ref": row["id"], "from_seq": None, "to_seq": None, "text": it["text"],
-                             "observed_at": it["observed_at"]}
+                             "observed_at": it["observed_at"], "projects": it["projects"]}
             blocks.append(f"### {alias} · {it['header']}\n{it['text']}")
             picked.append(it)
             room -= block_len
-        scopes = {"global"} | {f"project:{it['project']}" for it in picked if it["project"]}
+        scopes = {"global"} | {f"project:{p}" for it in picked for p in it["projects"]}
         mem_aliases, mem_text = memory_context(c, cfg, sorted(scopes))
         prompt = (stage_prompt(cfg, "consolidate", CONSOLIDATE_PROMPT.replace("{kinds}", " / ".join(cfg["memory_policies"])))
                   + "\n## 已有记忆\n" + mem_text + "\n\n## 输入\n" + "\n\n".join(blocks))
@@ -474,7 +527,7 @@ def run_pipeline(trigger="manual") -> dict:
     JOB.update(running=True, step="lifecycle", trigger=trigger, started_at=now_iso(), finished_at=None, result=None, error=None,
                completed_steps=[], batch_counts={}, batch_started_at=None, progress=None,
                thread_id=threading.current_thread().ident)
-    totals = {"digests": 0, "consolidations": 0, "ops": {}, "rejected": 0, "proposals": 0, "merged": 0, "rollups": 0}
+    totals = {"digests": 0, "skipped_sessions": 0, "consolidations": 0, "ops": {}, "rejected": 0, "proposals": 0, "merged": 0, "rollups": 0}
     def report():
         JOB["progress"] = {**totals, "ops": dict(totals["ops"])}
 
@@ -492,8 +545,9 @@ def run_pipeline(trigger="manual") -> dict:
             return {"ok": True, "skipped": True, "reason": "unchanged", **totals}
         totals["lifecycle"] = lifecycle()
         advance("digest")
-        while (r := digest_step(cfg, trigger)) and r["digests"]:
+        while (r := digest_step(cfg, trigger)) and (r["digests"] or r["skipped"]):
             totals["digests"] += r["digests"]
+            totals["skipped_sessions"] += r["skipped"]
             report()
         advance("consolidate")
         c = conn()

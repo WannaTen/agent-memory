@@ -4,69 +4,254 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Agent Memory Hub</title>
 <style>
-:root{--bg:#0b1020;--panel:#121a2b;--panel2:#172238;--line:#25324a;--text:#edf4ff;--muted:#8ea1be;--blue:#7dd3fc;--violet:#c4b5fd;--green:#5ee3a4;--amber:#f4c56b;--red:#fb7185}*{box-sizing:border-box}body{margin:0;background:radial-gradient(900px 500px at 70% -10%,#1d2851 0%,transparent 60%),var(--bg);color:var(--text);font:13px/1.5 Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}button,input,textarea,select{font:inherit;color:inherit}button{cursor:pointer;border:0}.app{display:flex;min-height:100vh}.side{width:214px;padding:24px 14px;border-right:1px solid var(--line);background:rgba(8,13,27,.76);display:flex;flex-direction:column;gap:24px}.brand{padding:0 12px;font-size:16px;font-weight:700;letter-spacing:-.03em}.brand i{display:inline-block;width:8px;height:8px;border-radius:99px;background:var(--blue);box-shadow:0 0 18px var(--blue);margin-right:8px}.nav{display:grid;gap:5px}.nav button{background:none;color:var(--muted);text-align:left;padding:10px 12px;border-radius:9px}.nav button:hover,.nav button.active{background:#1a2942;color:var(--text)}.sidefoot{margin-top:auto;color:var(--muted);padding:0 12px;font-size:11px}.main{flex:1;padding:22px 30px;max-width:1500px;margin:auto;width:100%}.top{display:flex;align-items:center;justify-content:space-between;margin-bottom:25px}.status{display:flex;gap:9px;align-items:center;color:var(--muted)}.dot{width:8px;height:8px;border-radius:50%;background:var(--green);box-shadow:0 0 14px var(--green)}.actions{display:flex;gap:8px}.btn{background:#1c2d4a;padding:9px 13px;border-radius:8px;color:var(--text)}.btn.primary{background:var(--blue);color:#06111f;font-weight:700}.btn:hover{filter:brightness(1.12)}h1{font-size:26px;letter-spacing:-.04em;margin:0 0 4px}.sub{color:var(--muted)}.grid{display:grid;grid-template-columns:1.35fr 1fr 1fr;gap:14px}.card{background:linear-gradient(145deg,rgba(22,34,56,.94),rgba(15,23,40,.94));border:1px solid var(--line);border-radius:12px;padding:18px;min-height:145px}.card h3{margin:0 0 18px;font-size:12px;color:var(--muted);font-weight:600;text-transform:uppercase;letter-spacing:.09em}.big{font-size:34px;font-weight:700;letter-spacing:-.05em}.metricrow{display:flex;gap:20px}.metric small{color:var(--muted);display:block;margin-top:2px}.source-row{display:flex;gap:8px;flex-wrap:wrap;margin-top:17px}.pill{padding:5px 9px;border-radius:99px;background:#1c2d4a;color:#b9c9e2;font-size:11px}.pill.ok{color:#9af4c6}.pill.blue{color:var(--blue)}.pill.violet{color:var(--violet)}.two{display:grid;grid-template-columns:1.25fr 1fr;gap:14px;margin-top:14px}.section{background:rgba(16,25,43,.76);border:1px solid var(--line);border-radius:12px;overflow:hidden}.sectionhead{display:flex;align-items:center;justify-content:space-between;padding:16px 18px;border-bottom:1px solid var(--line)}.sectionhead h2{font-size:14px;margin:0}.list{padding:4px 0}.row{display:flex;align-items:center;gap:12px;padding:13px 18px;border-bottom:1px solid rgba(37,50,74,.56)}.row:last-child{border-bottom:0}.rowmain{flex:1;min-width:0}.rowtitle{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.rowmeta{color:var(--muted);font-size:11px;margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.badge{border-radius:6px;padding:3px 6px;font-size:10px;background:#1d2c46;color:var(--blue)}.empty{padding:35px 18px;text-align:center;color:var(--muted)}.page{display:none}.page.active{display:block}.toolbar{display:flex;align-items:center;gap:8px;margin:18px 0}.search{background:#111a2d;border:1px solid var(--line);padding:9px 11px;border-radius:8px;min-width:260px;outline:none}.table{width:100%;border-collapse:collapse}.table th,.table td{text-align:left;padding:12px 15px;border-bottom:1px solid var(--line)}.table th{font-size:11px;color:var(--muted);font-weight:500}.form{display:grid;gap:15px;max-width:720px}.field{display:grid;gap:6px}.field label{color:var(--muted);font-size:11px}.field input,.field select,.field textarea{background:#0e1728;border:1px solid var(--line);padding:10px;border-radius:8px;outline:none}.field textarea{min-height:90px;resize:vertical}.source-card{display:grid;grid-template-columns:1fr auto;gap:12px;padding:17px 18px;border-bottom:1px solid var(--line)}.source-card:last-child{border-bottom:0}.switch{width:34px;height:20px;border-radius:99px;background:#263651;padding:3px}.switch span{display:block;background:#7890b4;width:14px;height:14px;border-radius:50%;transition:.2s}.switch.on{background:#236b62}.switch.on span{transform:translateX(14px);background:var(--green)}.notice{position:fixed;right:24px;bottom:24px;background:#1d2a42;border:1px solid var(--line);padding:11px 14px;border-radius:8px;display:none}.notice.show{display:block}@media(max-width:900px){.side{width:70px}.brand{font-size:0}.brand i{margin:0}.nav button{font-size:0;text-align:center}.nav button:first-letter{font-size:16px}.main{padding:18px}.grid,.two{grid-template-columns:1fr}}
-[hidden]{display:none!important}a.btn{text-decoration:none;display:inline-block}.btn:disabled{opacity:.55;cursor:wait}.mini{padding:5px 9px;font-size:11px}.clickable{cursor:pointer}.clickable:hover td{background:#16233a}
-.prose{padding:16px 18px;white-space:pre-wrap;color:#cfdcf0}.rowbody{color:#c7d4ea;font-size:12px;margin-top:4px;white-space:pre-wrap;word-break:break-word}.rowactions{display:flex;gap:6px;flex-shrink:0}
-.event{display:flex;gap:12px;align-items:flex-start;padding:9px 18px;border-bottom:1px solid rgba(37,50,74,.56)}.event .rowbody{flex:1;margin:0}.event.tool_call .rowbody,.event.tool_error .rowbody{font:11px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--muted)}.event.tool_error .rowbody{color:var(--red)}.event .badge{min-width:64px;text-align:center}
-.badge.violet{color:var(--violet)}.badge.amber{color:var(--amber)}.badge.red{color:var(--red)}.badge.green{color:var(--green)}
-.hint{color:var(--muted);font-size:11px}.cols{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}.formhead{margin:10px 0 0;font-size:12px;color:var(--muted);font-weight:600;text-transform:uppercase;letter-spacing:.09em}.check{display:flex;gap:8px;align-items:center;color:var(--muted)}select.search{min-width:0}
-.mrow{display:block;padding:13px 18px;border-bottom:1px solid rgba(37,50,74,.56)}.mrow:last-child{border-bottom:0}.mhead{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.mhead .rowtitle{flex:1;min-width:200px}
-.detail{margin-top:10px;padding:10px 12px;background:#0e1728;border:1px solid var(--line);border-radius:8px;font-size:12px}.detail h4{margin:8px 0 6px;font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.08em}.detail .line{padding:4px 0;border-bottom:1px dashed rgba(37,50,74,.7);color:#c7d4ea}.detail .line:last-child{border-bottom:0}
-textarea.edit{width:100%;min-height:70px;margin-top:8px;background:#0e1728;border:1px solid var(--line);border-radius:8px;padding:8px;outline:none;color:inherit;font:inherit}.proposal{border-left:3px solid var(--amber)}.jsonarea{min-height:150px!important;font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace}
-.language-control{display:flex;align-items:center;gap:7px;cursor:pointer;position:relative;white-space:nowrap}.language-control input{position:absolute;opacity:0;width:40px;height:24px;left:24px;margin:0;z-index:1;cursor:pointer}.language-track{width:40px;height:24px;background:#263651;border-radius:99px;padding:3px}.language-track:after{content:"";display:block;width:18px;height:18px;border-radius:50%;background:var(--blue);transition:transform .2s}.language-control input:checked+.language-track{background:#236b62}.language-control input:checked+.language-track:after{transform:translateX(16px)}.language-control input:focus-visible+.language-track{outline:2px solid var(--blue);outline-offset:3px}@media(max-width:600px){.top{align-items:flex-start;gap:12px;flex-wrap:wrap}.actions{flex-wrap:wrap}.cols{grid-template-columns:1fr}.toolbar{flex-wrap:wrap}.search{min-width:0;max-width:100%}.section{overflow-x:auto}}
+:root{
+  --bg-deep:#0f0f10;--bg:#141415;--card:#19191b;--hover:#1e1e20;--raised:#232325;--raised-hover:#2a2a2d;
+  --line:rgba(237,237,237,.08);--line-strong:rgba(237,237,237,.14);
+  --text:#ededed;--text-2:#a1a1a6;--muted:#85858b;
+  --accent:#d4a24c;--accent-soft:rgba(212,162,76,.14);--pos:#4cc38a;--neg:#e5484d;
+  --sans:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans CJK SC",system-ui,sans-serif;
+  --mono:ui-monospace,"SF Mono","JetBrains Mono",Menlo,Consolas,monospace;
+  --ease:cubic-bezier(.22,1,.36,1);
+}
+*{box-sizing:border-box}
+html{scrollbar-gutter:stable;color-scheme:dark}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/20px var(--sans);-webkit-font-smoothing:antialiased}
+button,input,textarea,select{font:inherit;color:inherit}
+button{cursor:pointer;border:0;background:none;padding:0}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+[hidden]{display:none!important}
+.i{width:16px;height:16px;flex:0 0 16px;stroke:currentColor;fill:none;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+.visually-hidden{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 
-/* Size tracks from the viewport, rather than translated text's intrinsic width. */
-html{scrollbar-gutter:stable}.side{flex:0 0 214px}.main{min-width:0;margin:0 auto}.grid{grid-template-columns:minmax(0,1.35fr) repeat(2,minmax(0,1fr))}.two{grid-template-columns:minmax(0,1.25fr) minmax(0,1fr)}.cols{grid-template-columns:repeat(3,minmax(0,1fr))}.card,.section,.field{min-width:0}.field input,.field select,.field textarea{width:100%;min-width:0}.form{width:100%}.card{min-height:210px}.card h3{min-height:36px;margin-bottom:10px}.metricrow{gap:12px}.metric{flex:1;min-width:0}.metric small{min-height:40px}.top .actions{flex-shrink:0}.top .btn{width:136px}.sectionhead{min-height:73px;gap:12px}.sectionhead>.btn{width:100px;flex-shrink:0}.toolbar>.search{width:280px}.toolbar>#memoryStatus{width:150px}.field>label{min-height:34px}.hint{min-height:50px}.check{min-height:40px}.nav button{height:40px}.preset-buttons{display:flex;gap:8px}.preset-buttons .btn{width:140px}.language-control{flex-shrink:0}
-@media(max-width:900px){.side{flex-basis:70px}.grid,.two{grid-template-columns:minmax(0,1fr)}}
-@media(max-width:600px){.cols{grid-template-columns:minmax(0,1fr)}.top .btn{width:116px}.toolbar>.search{width:100%}.toolbar>#memoryStatus{width:150px}}
-.default-prompt{min-width:0;border:1px solid var(--line);border-radius:8px;background:#0e1728}.default-prompt summary{padding:10px;cursor:pointer;color:var(--muted)}.default-prompt pre{margin:0;padding:0 12px 12px;max-height:240px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace;color:#cfdcf0}
-.job-progress{margin-bottom:20px}.progress-steps{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;list-style:none;margin:0;padding:16px 18px}.progress-steps li{border-top:3px solid var(--line);padding-top:8px;color:var(--muted)}.progress-steps li.done{border-color:var(--green);color:var(--green)}.progress-steps li.current{border-color:var(--blue);color:var(--blue)}.progress-steps li.failed{border-color:var(--red);color:var(--red)}.progress-info{padding:0 18px 12px;overflow-wrap:anywhere}@media(max-width:600px){.progress-steps{grid-template-columns:1fr}.progress-steps li{border-top:0;border-left:3px solid var(--line);padding:4px 8px}}
-.session-expander{display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;margin-right:6px;border-radius:6px;background:#1c2d4a;color:var(--blue);vertical-align:middle}.session-expander:focus-visible{outline:2px solid var(--blue);outline-offset:2px}.table tr.expanded>td{background:#16233a}.table .session-detail-row>td{padding:0;background:#0e1728}.session-detail-row #sessionDetail{margin:0!important;border:0;border-radius:0}.session-detail-row .event .rowbody{min-width:0}.session-detail-row .sectionhead h2{overflow-wrap:anywhere;min-width:0}
+/* Shell */
+.app{display:flex;min-height:100vh}
+.side{position:sticky;top:0;flex:0 0 240px;height:100vh;display:flex;flex-direction:column;gap:24px;padding:16px 12px;background:var(--bg-deep);border-right:1px solid var(--line)}
+.brand{display:flex;align-items:center;gap:8px;height:32px;padding:0 8px;font-size:16px;font-weight:500}
+.brand .i{color:var(--text-2)}
+.nav{display:grid;gap:2px}
+.nav button{display:flex;align-items:center;gap:10px;height:34px;padding:0 8px;border-radius:8px;color:var(--text-2);text-align:left;transition:background-color .15s var(--ease),color .15s var(--ease)}
+.nav button .i{color:var(--muted)}
+.nav button:hover{background:var(--hover);color:var(--text)}
+.nav button.active{background:var(--raised);color:var(--text);box-shadow:inset 0 1px 0 rgba(255,255,255,.06)}
+.nav button.active .i{color:var(--accent)}
+.sidefoot{margin-top:auto;padding:0 8px;color:var(--muted);font-size:12px;line-height:16px}
+.main{flex:1;min-width:0;max-width:1440px;margin:0 auto;padding:0 32px 64px}
+.top{position:sticky;top:0;z-index:5;display:flex;align-items:center;justify-content:space-between;gap:16px;height:64px;margin:0 -32px 32px;padding:0 32px;background:var(--bg);border-bottom:1px solid var(--line)}
+.status{display:flex;align-items:center;gap:8px;color:var(--text-2);font-size:13px}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--pos)}
+.dot.busy{background:var(--accent)}
+.actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+
+/* Buttons and controls */
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;height:32px;padding:0 12px;border-radius:8px;background:var(--raised);border:1px solid var(--line);color:var(--text);font-size:13px;white-space:nowrap;text-decoration:none;transition:background-color .15s var(--ease),border-color .15s var(--ease),color .15s var(--ease),transform .12s var(--ease)}
+.btn:hover{background:var(--raised-hover);border-color:var(--line-strong)}
+.btn:active{transform:scale(.98)}
+.btn.primary{background:#ededed;border-color:transparent;color:#141415;font-weight:500;box-shadow:inset 0 1px 0 rgba(255,255,255,.4)}
+.btn.primary:hover{background:#fff}
+.btn:disabled{opacity:.5;cursor:default;transform:none}
+.btn.mini{height:28px;padding:0 8px;background:transparent;border-color:transparent;color:var(--text-2);font-size:12px}
+.btn.mini:hover{background:var(--raised);color:var(--text)}
+.btn.danger:hover{color:var(--neg)}
+.language-control{position:relative;display:flex;align-items:center;gap:8px;height:32px;padding:0 8px;color:var(--muted);font-size:12px;cursor:pointer}
+.language-control input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer}
+.language-control:has(input:checked) span:last-child,.language-control:has(input:not(:checked)) span:first-child{color:var(--text)}
+.language-track{position:relative;width:28px;height:16px;border-radius:8px;background:var(--raised);border:1px solid var(--line-strong)}
+.language-track:after{content:"";position:absolute;top:2px;left:2px;width:10px;height:10px;border-radius:50%;background:var(--text-2);transition:transform .15s var(--ease)}
+.language-control input:checked+.language-track:after{transform:translateX(12px)}
+.language-control:has(input:focus-visible){outline:2px solid var(--accent);outline-offset:2px;border-radius:8px}
+.switch{width:32px;height:20px;padding:2px;border-radius:10px;background:var(--raised);border:1px solid var(--line-strong);transition:background-color .15s var(--ease),border-color .15s var(--ease)}
+.switch span{display:block;width:14px;height:14px;border-radius:50%;background:var(--muted);transition:transform .15s var(--ease),background-color .15s var(--ease)}
+.switch.on{background:#3a3a3d;border-color:var(--line-strong)}
+.switch.on span{transform:translateX(12px);background:var(--text)}
+.search,.field input,.field select,.field textarea{height:36px;padding:0 12px;border-radius:8px;background:var(--raised);border:1px solid var(--line);color:var(--text);outline:none;transition:border-color .15s var(--ease)}
+.search:focus,.field input:focus,.field select:focus,.field textarea:focus{border-color:rgba(212,162,76,.5)}
+.search{min-width:280px}
+select.search{min-width:0}
+.field textarea,textarea.edit{height:auto;min-height:96px;padding:8px 12px;line-height:20px;resize:vertical}
+::placeholder{color:var(--muted)}
+
+/* Pages */
+.page{display:none}
+.page.active{display:block}
+h1{margin:0;font-size:28px;line-height:36px;font-weight:500;letter-spacing:-.01em}
+.sub{color:var(--text-2);font-size:13px}
+.page>h1+.sub,.lede{margin:8px 0 0;max-width:720px;color:var(--text-2);font-size:14px}
+.toolbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:24px 0 16px}
+.stack{margin-top:16px}
+.stack-lg{margin-top:24px}
+
+/* Flow: sessions → events → digests → memories */
+.flow{margin-top:24px;background:var(--card);border:1px solid var(--line);border-radius:14px}
+.flow-stages{display:grid;grid-template-columns:minmax(0,1fr) 32px minmax(0,1fr) 32px minmax(0,1fr) 32px minmax(0,1fr);padding:24px}
+.stage .label{color:var(--text-2);font-size:13px}
+.stage .figure{margin-top:8px;font-size:32px;line-height:40px;font-weight:500;font-variant-numeric:tabular-nums;letter-spacing:-.01em}
+.stage .note{margin-top:8px;color:var(--muted);font-size:12px;line-height:16px;font-variant-numeric:tabular-nums}
+.stage.key .figure{color:var(--accent)}
+.flow .arrow{display:flex;justify-content:center;padding-top:40px;color:var(--muted)}
+.flow-foot{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;padding:12px 24px;border-top:1px solid var(--line);color:var(--muted);font-size:12px;line-height:16px}
+.sources-inline{display:flex;flex-wrap:wrap;gap:4px 16px}
+.src{display:inline-flex;align-items:center;gap:6px;font-family:var(--mono)}
+.src:before{content:"";width:6px;height:6px;border-radius:50%;background:var(--line-strong)}
+.src.on{color:var(--text-2)}
+.src.on:before{background:var(--pos)}
+.flags{display:flex;gap:16px}
+.flags .attn{color:var(--accent)}
+
+/* Sections and lists */
+.two{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:16px;margin-top:16px}
+.section{min-width:0;overflow:hidden;background:var(--card);border:1px solid var(--line);border-radius:14px}
+.sectionhead{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:56px;padding:12px 20px;border-bottom:1px solid var(--line)}
+.sectionhead h2{margin:0;font-size:15px;line-height:20px;font-weight:500;min-width:0;overflow-wrap:anywhere}
+.list{padding:4px 0}
+.row{display:flex;align-items:flex-start;gap:12px;padding:12px 20px;border-bottom:1px solid var(--line)}
+.row:last-child{border-bottom:0}
+.rowmain{flex:1;min-width:0}
+.rowtitle{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rowmeta{margin-top:4px;color:var(--muted);font-size:12px;line-height:16px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rowbody{margin-top:4px;color:var(--text-2);font-size:13px;line-height:20px;white-space:pre-wrap;overflow-wrap:anywhere}
+.clamp{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.rowactions{display:flex;align-items:center;gap:4px;flex-shrink:0}
+.empty{padding:32px 20px;text-align:center;color:var(--muted);font-size:13px}
+.badge{display:inline-flex;align-items:center;height:20px;padding:0 6px;border-radius:4px;background:var(--raised);color:var(--text-2);font:12px/1 var(--mono);white-space:nowrap}
+.badge.red,.tag-neg{color:var(--neg)}
+.badge.green,.tag-pos{color:var(--pos)}
+.badge.amber,.tag-acc{color:var(--accent)}
+.cite{margin-left:6px;color:var(--muted);font:12px/1 var(--mono);font-variant-numeric:tabular-nums}
+.run-kind{flex:0 0 88px;color:var(--text-2);font-size:13px;line-height:20px}
+.pill{color:var(--text-2);font-size:12px}
+.prose{padding:16px 20px;white-space:pre-wrap;color:var(--text-2)}
+
+/* Sessions table */
+.table{width:100%;border-collapse:collapse;table-layout:fixed}
+.table col.c-src{width:96px}.table col.c-proj{width:168px}.table col.c-num{width:80px}.table col.c-done{width:96px}.table col.c-time{width:104px}
+.table th{height:40px;padding:0 16px;text-align:left;color:var(--muted);font-size:12px;font-weight:400;white-space:nowrap;border-bottom:1px solid var(--line)}
+.table td{padding:12px 16px;border-bottom:1px solid var(--line);vertical-align:top}
+.table tbody tr:last-child td{border-bottom:0}
+.table .num{text-align:right;font-variant-numeric:tabular-nums}
+.table .ellipsis{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.table .quiet{color:var(--muted);font-size:13px;white-space:nowrap}
+.cell-title{display:flex;align-items:flex-start;gap:8px;min-width:0}
+.cell-title .text{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+.clickable{cursor:pointer}
+.clickable td{transition:background-color .15s var(--ease)}
+.clickable:hover td,.table tr.expanded>td{background:var(--hover)}
+.session-expander{display:inline-flex;align-items:center;justify-content:center;flex:0 0 20px;width:20px;height:20px;border-radius:4px;color:var(--muted);transition:background-color .15s var(--ease)}
+.session-expander:hover{background:var(--raised)}
+.session-expander .i{transition:transform .15s var(--ease)}
+.session-expander[aria-expanded="true"] .i{transform:rotate(90deg)}
+.table .session-detail-row>td{padding:0;background:var(--bg-deep)}
+.session-detail-row #sessionDetail{margin:0!important;border:0;border-radius:0;background:transparent}
+.event{display:grid;grid-template-columns:96px minmax(0,1fr) auto;gap:12px;align-items:start;padding:8px 20px;border-bottom:1px solid var(--line)}
+.event .badge{justify-content:center}
+.event .rowbody{margin:0;min-width:0}
+.event.tool_call .rowbody,.event.tool_error .rowbody{font:12px/20px var(--mono);color:var(--muted)}
+.event.tool_error .rowbody{color:var(--neg)}
+
+/* Memories */
+.mrow{padding:16px 20px;border-bottom:1px solid var(--line)}
+.mrow:last-child{border-bottom:0}
+.mhead{display:flex;align-items:center;gap:8px;min-height:28px}
+.mhead .rowtitle{flex:1;font-weight:500}
+.mrow>.rowbody{color:var(--text);font-size:14px}
+.mrow .rowmeta{margin-top:8px}
+.flag-icon{display:inline-flex;color:var(--accent)}
+@media(hover:hover){.mrow .rowactions{opacity:0;transition:opacity .15s var(--ease)}.mrow:hover .rowactions,.mrow:focus-within .rowactions{opacity:1}}
+.proposal{box-shadow:inset 2px 0 0 var(--accent)}
+.detail{margin-top:12px;padding:12px 16px;background:var(--bg-deep);border:1px solid var(--line);border-radius:10px;font-size:13px}
+.detail h4{margin:16px 0 4px;color:var(--text-2);font-size:12px;font-weight:500}
+.detail h4:first-child{margin-top:0}
+.detail .line{display:flex;gap:12px;padding:8px 0;border-top:1px solid var(--line);color:var(--text)}
+.detail h4+.line{border-top:0}
+.evidence-n{flex:0 0 40px;color:var(--muted);font:12px/20px var(--mono)}
+.verified{display:inline-flex;vertical-align:-3px;margin-left:4px;color:var(--accent)}
+.verified.in-digest{color:var(--muted)}
+textarea.edit,input.edit{width:100%;margin-top:8px;background:var(--raised);border:1px solid var(--line);border-radius:8px;outline:none}
+input.edit{height:36px;padding:0 12px}
+
+/* Sources and settings */
+.source-card{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:12px 20px;border-bottom:1px solid var(--line)}
+.source-card:last-child{border-bottom:0}
+.source-card .rowtitle{display:flex;align-items:center;gap:8px}
+.panel{padding:24px}
+.form{display:grid;gap:20px;width:100%;max-width:880px}
+.field{display:grid;gap:8px;min-width:0}
+.field label{color:var(--text-2);font-size:13px}
+.field input,.field select,.field textarea{width:100%;min-width:0}
+.hint{color:var(--muted);font-size:12px;line-height:16px}
+.cols{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+.formhead{margin:8px 0 -8px;padding-top:24px;border-top:1px solid var(--line);font-size:15px;line-height:20px;font-weight:500;color:var(--text)}
+.check{display:flex;align-items:center;gap:8px;color:var(--text)}
+.check input{width:16px;height:16px;margin:0;accent-color:var(--accent)}
+.preset-buttons{display:flex;gap:8px}
+.jsonarea{min-height:160px!important;font:12px/20px var(--mono)!important}
+.default-prompt{min-width:0;border:1px solid var(--line);border-radius:8px;background:var(--bg-deep)}
+.default-prompt summary{padding:8px 12px;color:var(--text-2);font-size:13px;cursor:pointer}
+.default-prompt pre{margin:0;padding:0 12px 12px;max-height:240px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--text-2);font:12px/20px var(--mono)}
+
+/* Memory update progress */
+.job-progress{margin-top:16px}
+.progress-steps{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;margin:0;padding:16px 20px;list-style:none}
+.progress-steps li{display:flex;align-items:center;gap:6px;padding-top:8px;border-top:2px solid var(--line-strong);color:var(--muted);font-size:13px}
+.progress-steps li.done{border-color:var(--text-2);color:var(--text-2)}
+.progress-steps li.current{border-color:var(--accent);color:var(--text)}
+.progress-steps li.failed{border-color:var(--neg);color:var(--neg)}
+.step-n{font:12px/1 var(--mono)}
+.progress-info{padding:0 20px 16px;color:var(--text-2);font-size:13px;overflow-wrap:anywhere}
+.progress-info.sub{color:var(--muted)}
+
+.notice{position:fixed;right:24px;bottom:24px;z-index:10;max-width:480px;padding:12px 16px;background:var(--raised);border:1px solid var(--line-strong);border-radius:10px;font-size:13px;box-shadow:0 8px 24px rgba(0,0,0,.3);opacity:0;transform:translateY(8px);pointer-events:none;transition:opacity .2s var(--ease),transform .2s var(--ease)}
+.notice.show{opacity:1;transform:none;pointer-events:auto}
+
+@media(max-width:1180px){.flow-stages{grid-template-columns:repeat(2,minmax(0,1fr));gap:24px}.flow .arrow{display:none}.two{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:900px){
+  .side{flex-basis:64px;padding:16px 8px}.brand span,.nav span,.sidefoot{display:none}.brand,.nav button{justify-content:center}
+  .main{padding:0 16px 48px}.top{margin:0 -16px 16px;padding:0 16px}
+  .cols{grid-template-columns:minmax(0,1fr)}.search{min-width:0;flex:1}
+  .table-wrap{overflow-x:auto}.table{min-width:720px}
+  .progress-steps{grid-template-columns:minmax(0,1fr)}
+}
 </style></head>
-<body><div class="app"><aside class="side"><div class="brand"><i></i>Memory Hub</div><nav class="nav"><button class="active" data-page="overview">◈　<span data-i18n="Overview">Overview</span></button><button data-page="sessions">▣　<span data-i18n="Sessions">Sessions</span></button><button data-page="memory">✦　<span data-i18n="Memory">Memory</span></button><button data-page="sources">◌　<span data-i18n="Sources">Sources</span></button><button data-page="settings">⚙　<span data-i18n="Settings">Settings</span></button></nav><div class="sidefoot" data-i18n="local · read only intake">local · read only intake</div></aside><main class="main"><header class="top"><div><div class="status"><span class="dot"></span><span id="jobState" data-i18n="Watching">Watching</span><span id="lastSync"></span></div></div><div class="actions"><label class="language-control"><span>EN</span><input id="languageToggle" type="checkbox" role="switch" aria-label="切换中文 / Switch to English"><span class="language-track" aria-hidden="true"></span><span>中文</span></label><button class="btn" id="refresh" data-i18n="Run now">Run now</button><button class="btn primary" id="runMemory" data-i18n="Update memory">Update memory</button></div></header>
+<body><div class="app"><aside class="side"><div class="brand"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h2"/><path d="M16 3h2a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1h-2"/></svg><span>Memory Hub</span></div><nav class="nav"><button class="active" data-page="overview"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect width="7" height="9" x="3" y="3" rx="1"/><rect width="7" height="5" x="14" y="3" rx="1"/><rect width="7" height="9" x="14" y="12" rx="1"/><rect width="7" height="5" x="3" y="16" rx="1"/></svg><span data-i18n="Overview">Overview</span></button><button data-page="sessions"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 9a2 2 0 0 1-2 2H6l-4 4V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2z"/><path d="M18 9h2a2 2 0 0 1 2 2v11l-4-4h-6a2 2 0 0 1-2-2v-1"/></svg><span data-i18n="Sessions">Sessions</span></button><button data-page="memory"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 2v8l3-3 3 3V2"/><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H19a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H6.5a1 1 0 0 1 0-5H20"/></svg><span data-i18n="Memory">Memory</span></button><button data-page="sources"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5V19A9 3 0 0 0 21 19V5"/><path d="M3 12A9 3 0 0 0 21 12"/></svg><span data-i18n="Sources">Sources</span></button><button data-page="settings"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7h-9"/><path d="M14 17H5"/><circle cx="17" cy="17" r="3"/><circle cx="7" cy="7" r="3"/></svg><span data-i18n="Settings">Settings</span></button></nav><div class="sidefoot" data-i18n="local · read only intake">local · read only intake</div></aside><main class="main"><header class="top"><div class="status"><span class="dot"></span><span id="jobState" data-i18n="Watching">Watching</span><span id="lastSync"></span></div><div class="actions"><label class="language-control"><span>EN</span><input id="languageToggle" type="checkbox" role="switch" aria-label="切换中文 / Switch to English"><span class="language-track" aria-hidden="true"></span><span>中文</span></label><button class="btn" id="refresh" data-i18n="Run now">Run now</button><button class="btn primary" id="runMemory" data-i18n="Update memory">Update memory</button></div></header>
 
+<section id="overview" class="page active"><h1 data-i18n="Work memory">Work memory</h1><p class="lede" data-i18n="OVERVIEW_LEDE">Sessions from your coding agents, trimmed and digested into long-term memory you can review, each item with its evidence</p>
+<section class="flow" aria-labelledby="flowTitle"><h2 class="visually-hidden" id="flowTitle" data-i18n="From sessions to memory">From sessions to memory</h2><div class="flow-stages"><div class="stage"><div class="label" data-i18n="Sessions">Sessions</div><div class="figure" id="sessionCount">0</div><div class="note" id="sessionNote"></div></div><div class="arrow"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></div><div class="stage"><div class="label" data-i18n="Trimmed events">Trimmed events</div><div class="figure" id="eventCount">0</div><div class="note" id="eventNote"></div></div><div class="arrow"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></div><div class="stage"><div class="label" data-i18n="Digests">Digests</div><div class="figure" id="digestCount">0</div><div class="note" id="digestNote"></div></div><div class="arrow"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></div><div class="stage key"><div class="label" data-i18n="Active memories">Active memories</div><div class="figure" id="memoryCount">0</div><div class="note" id="memoryNote"></div></div></div>
+<div class="flow-foot"><div class="sources-inline" id="sourcePills"></div><div class="flags"><span class="attn" id="attention"></span><span id="autoState"></span></div></div></section>
 <section id="memoryProgress" class="section job-progress" aria-live="polite" hidden><div class="sectionhead"><h2 id="progressTitle"></h2><span class="sub" id="progressElapsed"></span></div><ol id="progressSteps" class="progress-steps"></ol><div class="progress-info" id="progressInfo"></div><div class="progress-info sub" id="progressWaiting"></div></section>
-<section id="overview" class="page active"><h1 data-i18n="Work memory">Work memory</h1><div class="sub" data-i18n="Your agent work, one durable thread.">Your agent work, one durable thread.</div>
-<div class="grid" style="margin-top:22px">
-<div class="card"><h3 data-i18n="Live intake">Live intake</h3><div class="metricrow"><div class="metric"><div class="big" id="sessionCount">0</div><small data-i18n="sessions">sessions</small></div><div class="metric"><div class="big" id="eventCount">0</div><small data-i18n="trimmed events">trimmed events</small></div><div class="metric"><div class="big" id="importCount">0</div><small data-i18n="agent memories">agent memories</small></div></div><div class="source-row" id="sourcePills"></div></div>
-<div class="card"><h3 data-i18n="Memory">Memory</h3><div class="metricrow"><div class="metric"><div class="big" id="memoryCount">0</div><small data-i18n="active">active</small></div><div class="metric"><div class="big" id="staleCount">0</div><small data-i18n="stale">stale</small></div></div><div class="source-row" id="attentionPills"></div></div>
-<div class="card"><h3 data-i18n="Pipeline">Pipeline</h3><div class="metricrow"><div class="metric"><div class="big" id="toDigest">0</div><small data-i18n="sessions to digest">sessions to digest</small></div><div class="metric"><div class="big" id="inputCount">0</div><small data-i18n="inputs to merge">inputs to merge</small></div></div><div class="source-row"><span class="pill blue" id="autoState" data-i18n="manual">manual</span><span class="pill" id="inProgress"></span></div></div>
-</div>
 <div class="two"><div class="section"><div class="sectionhead"><h2 data-i18n="Recent digests">Recent digests</h2><button class="btn" data-go="sessions" data-i18n="Sessions">Sessions</button></div><div class="list" id="digestList"></div></div><div class="section"><div class="sectionhead"><h2 data-i18n="Memory ledger">Memory ledger</h2><button class="btn" data-go="memory" data-i18n="Open">Open</button></div><div class="list" id="ledger"></div></div></div>
-<div class="section" style="margin-top:14px"><div class="sectionhead"><h2 data-i18n="Pipeline runs">Pipeline runs</h2><span class="sub" id="jobError"></span></div><div class="list" id="batchList"></div></div></section>
+<div class="section stack"><div class="sectionhead"><h2 data-i18n="Pipeline runs">Pipeline runs</h2><span class="sub" id="jobError"></span></div><div class="list" id="batchList"></div></div></section>
 
 <section id="sessions" class="page"><h1 data-i18n="Sessions">Sessions</h1><div class="toolbar"><input class="search" id="sessionSearch" placeholder="Filter project, source or title" data-i18n-placeholder="Filter project, source or title"><span class="sub" id="sessionTotal"></span></div>
-<div class="section" id="sessionDetail" style="margin-bottom:14px" hidden><div class="sectionhead"><h2 id="detailTitle"></h2><div class="rowactions"><button class="btn" id="deleteSession" data-i18n="Delete session">Delete session</button><button class="btn" id="closeDetail" data-i18n="Close">Close</button></div></div><div id="detailDigests"></div><div class="list" id="detailEvents"></div></div>
-<div class="section"><table class="table"><thead><tr><th data-i18n="Source">Source</th><th data-i18n="Session">Session</th><th data-i18n="Project">Project</th><th data-i18n="Events">Events</th><th data-i18n="Digested">Digested</th><th data-i18n="Updated">Updated</th></tr></thead><tbody id="sessionTable"></tbody></table></div></section>
+<div class="section" id="sessionDetail" style="margin-bottom:16px" hidden><div class="sectionhead"><h2 id="detailTitle"></h2><div class="rowactions"><button class="btn danger" id="deleteSession" data-i18n="Delete session">Delete session</button><button class="btn" id="closeDetail" data-i18n="Close">Close</button></div></div><div id="detailDigests"></div><div class="list" id="detailEvents"></div></div>
+<div class="section table-wrap"><table class="table"><colgroup><col class="c-src"><col><col class="c-proj"><col class="c-num"><col class="c-done"><col class="c-time"></colgroup><thead><tr><th data-i18n="Source">Source</th><th data-i18n="Session">Session</th><th data-i18n="Project">Project</th><th class="num" data-i18n="Events">Events</th><th data-i18n="Digested">Digested</th><th data-i18n="Updated">Updated</th></tr></thead><tbody id="sessionTable"></tbody></table></div></section>
 
 <section id="memory" class="page"><h1 data-i18n="Memory">Memory</h1><div class="toolbar"><input class="search" id="memorySearch" placeholder="Search memory" data-i18n-placeholder="Search memory"><select class="search" id="memoryStatus"><option value="active" data-i18n="Active">Active</option><option value="stale" data-i18n="Stale">Stale</option><option value="review" data-i18n="Needs review">Needs review</option><option value="archived" data-i18n="Archived">Archived</option><option value="all" data-i18n="All">All</option></select><a class="btn" href="/api/memories/export" target="_blank" data-i18n="Export Markdown">Export Markdown</a><span class="sub" id="memoryTotal"></span></div>
-<div class="section" id="proposalBox" style="margin-bottom:14px" hidden><div class="sectionhead"><h2 data-i18n="Proposed changes">Proposed changes</h2><span class="sub" data-i18n="The model may not change pinned, edited or explicitly stated memories on its own">The model may not change pinned, edited or explicitly stated memories on its own</span></div><div class="list" id="proposalList"></div></div>
+<div class="section" id="proposalBox" style="margin-bottom:16px" hidden><div class="sectionhead"><h2 data-i18n="Proposed changes">Proposed changes</h2><span class="sub" data-i18n="The model may not change pinned, edited or explicitly stated memories on its own">The model may not change pinned, edited or explicitly stated memories on its own</span></div><div class="list" id="proposalList"></div></div>
 <div class="section"><div class="list" id="memoryList"></div></div></section>
 
-<section id="sources" class="page"><h1 data-i18n="Sources">Sources</h1><div class="sub" data-i18n="Add any agent with a compatible adapter.">Add any agent with a compatible adapter.</div><div class="section" style="margin-top:22px" id="sourceList"></div><button class="btn primary" style="margin-top:14px" id="addSource" data-i18n="＋ Add source">＋ Add source</button>
-<div class="section" style="margin-top:14px;padding:20px" id="sourceEditor" hidden><form class="form" id="sourceForm">
+<section id="sources" class="page"><h1 data-i18n="Sources">Sources</h1><p class="lede" data-i18n="SOURCES_LEDE">Each source is an adapter: session logs, another agent's own memory, or a command</p><div class="section stack-lg" id="sourceList"></div><button class="btn stack" id="addSource"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg><span data-i18n="Add source">Add source</span></button>
+<div class="section stack panel" id="sourceEditor" hidden><form class="form" id="sourceForm">
 <div class="field"><label data-i18n="Name">Name</label><input name="sourceName" required></div>
 <div class="field"><label data-i18n="Kind">Kind</label><select name="kind"><option value="claude">claude · Claude Code JSONL</option><option value="codex">codex · Codex rollout JSONL</option><option value="droid">droid · Factory Droid JSONL</option><option value="devin">devin · Devin CLI SQLite</option><option value="jsonl" data-i18n="jsonl · generic, field mapping">jsonl · generic, field mapping</option><option value="json" data-i18n="json · generic, field mapping">json · generic, field mapping</option><option value="command" data-i18n="command · run a command, JSON / JSONL / text output">command · run a command, JSON / JSONL / text output</option><option value="claude-memory" data-i18n="claude-memory · Claude Code auto memory">claude-memory · Claude Code auto memory</option><option value="codex-memory" data-i18n="codex-memory · Codex memories">codex-memory · Codex memories</option></select></div>
 <div class="field" data-for="path"><label data-i18n="Path (file or directory)">Path (file or directory)</label><input name="path" placeholder="~/.my-agent/sessions"></div>
 <div class="field" data-for="command"><label data-i18n="Command">Command</label><input name="command" placeholder="my-agent export --json"></div>
 <div data-for="map"><h3 class="formhead" data-i18n="Field mapping">Field mapping</h3><div class="hint" data-i18n="Dotted paths, &quot;|&quot; separates alternatives. Empty = default. Records whose role is not user/assistant are dropped.">Dotted paths, "|" separates alternatives. Empty = default. Records whose role is not user/assistant are dropped.</div>
-<div class="cols" style="margin-top:10px" id="mapFields"></div></div>
+<div class="cols" style="margin-top:12px" id="mapFields"></div></div>
 <label class="check"><input type="checkbox" name="enabled"><span data-i18n="Enabled"> Enabled</span></label>
-<div class="actions"><button class="btn primary" type="submit" data-i18n="Save source">Save source</button><button class="btn" type="button" id="deleteSource" data-i18n="Delete">Delete</button><button class="btn" type="button" id="cancelSource" data-i18n="Cancel">Cancel</button></div>
+<div class="actions"><button class="btn primary" type="submit" data-i18n="Save source">Save source</button><button class="btn danger" type="button" id="deleteSource" data-i18n="Delete">Delete</button><button class="btn" type="button" id="cancelSource" data-i18n="Cancel">Cancel</button></div>
 </form></div></section>
 
-<section id="settings" class="page"><h1 data-i18n="Settings">Settings</h1><div class="section" style="margin-top:22px;padding:20px"><form class="form" id="settingsForm">
+<section id="settings" class="page"><h1 data-i18n="Settings">Settings</h1><div class="section stack-lg panel"><form class="form" id="settingsForm">
 <label class="check"><input type="checkbox" name="auto_memory"><span data-i18n="Update memory automatically after each scan (uses your agent quota)"> Update memory automatically after each scan (uses your agent quota)</span></label>
 <div class="preset-buttons"><button class="btn" type="button" data-agent-preset="codex" data-i18n="Use Codex">Use Codex</button><button class="btn" type="button" data-agent-preset="claude" data-i18n="Use Claude">Use Claude</button></div>
 <div class="hint" data-i18n="Presets set both stages. Save settings to apply; you can edit either command before saving.">Presets set both stages. Save settings to apply; you can edit either command before saving.</div>
 <div class="field"><label data-i18n="Memory agent command (merging and compaction)">Memory agent command (merging and compaction)</label><input name="memory_agent_command" placeholder='claude -p --output-format json --tools "" --no-session-persistence'><span class="hint" data-i18n="Gets the prompt on stdin and prints JSON. It runs in data/memory-agent; sessions it records there are not indexed.">Gets the prompt on stdin and prints JSON. It runs in data/memory-agent; sessions it records there are not indexed.</span></div>
 <div class="field"><label data-i18n="Digest agent command (optional, a cheaper model; empty = same as above)">Digest agent command (optional, a cheaper model; empty = same as above)</label><input name="digest_agent_command" placeholder='claude -p --output-format json --tools "" --no-session-persistence --model haiku'></div>
 <div class="cols"><div class="field"><label data-i18n="Scan interval (minutes)">Scan interval (minutes)</label><input name="scan_interval_minutes" type="number" min="1"></div><div class="field"><label data-i18n="Agent timeout (seconds)">Agent timeout (seconds)</label><input name="memory_agent_timeout_seconds" type="number" min="10"></div><div class="field"><label data-i18n="Digest sessions updated within (days, 0 = all)">Digest sessions updated within (days, 0 = all)</label><input name="summarize_since_days" type="number" min="0"></div></div>
-<h3 class="formhead" data-i18n="Custom prompts">Custom prompts</h3><div class="hint" data-i18n="Prompt placeholders are filled at runtime; your instructions below are appended to this default.">Prompt placeholders are filled at runtime; your instructions below are appended to this default.</div><div class="hint" data-i18n="Optional instructions added to each built-in prompt. Leave empty for defaults. JSON format and evidence rules remain required.">Optional instructions added to each built-in prompt. Leave empty for defaults. JSON format and evidence rules remain required.</div>
-<div class="field"><label data-i18n="Session digest instructions">Session digest instructions</label><details class="default-prompt" open><summary data-i18n="Default prompt (read only)">Default prompt (read only)</summary><pre data-default-prompt="digest" lang="zh-CN"></pre></details><textarea name="digest_instructions"></textarea></div>
-<div class="field"><label data-i18n="Memory update instructions">Memory update instructions</label><details class="default-prompt" open><summary data-i18n="Default prompt (read only)">Default prompt (read only)</summary><pre data-default-prompt="consolidate" lang="zh-CN"></pre></details><textarea name="consolidate_instructions"></textarea></div>
-<div class="field"><label data-i18n="Memory compaction instructions">Memory compaction instructions</label><details class="default-prompt" open><summary data-i18n="Default prompt (read only)">Default prompt (read only)</summary><pre data-default-prompt="compact" lang="zh-CN"></pre></details><textarea name="compact_instructions"></textarea></div>
-<div class="field"><label data-i18n="Work log instructions">Work log instructions</label><details class="default-prompt" open><summary data-i18n="Default prompt (read only)">Default prompt (read only)</summary><pre data-default-prompt="rollup" lang="zh-CN"></pre></details><textarea name="rollup_instructions"></textarea></div>
+<h3 class="formhead" data-i18n="Custom prompts">Custom prompts</h3><div class="hint" data-i18n="Optional instructions added to each built-in prompt. Leave empty for defaults. JSON format and evidence rules remain required.">Optional instructions added to each built-in prompt. Leave empty for defaults. JSON format and evidence rules remain required.</div>
+<div class="field"><label data-i18n="Session digest instructions">Session digest instructions</label><details class="default-prompt"><summary data-i18n="Default prompt (read only)">Default prompt (read only)</summary><pre data-default-prompt="digest" lang="zh-CN"></pre></details><textarea name="digest_instructions"></textarea></div>
+<div class="field"><label data-i18n="Memory update instructions">Memory update instructions</label><details class="default-prompt"><summary data-i18n="Default prompt (read only)">Default prompt (read only)</summary><pre data-default-prompt="consolidate" lang="zh-CN"></pre></details><textarea name="consolidate_instructions"></textarea></div>
+<div class="field"><label data-i18n="Memory compaction instructions">Memory compaction instructions</label><details class="default-prompt"><summary data-i18n="Default prompt (read only)">Default prompt (read only)</summary><pre data-default-prompt="compact" lang="zh-CN"></pre></details><textarea name="compact_instructions"></textarea></div>
+<div class="field"><label data-i18n="Work log instructions">Work log instructions</label><details class="default-prompt"><summary data-i18n="Default prompt (read only)">Default prompt (read only)</summary><pre data-default-prompt="rollup" lang="zh-CN"></pre></details><textarea name="rollup_instructions"></textarea></div>
 <h3 class="formhead" data-i18n="Trimming">Trimming</h3><div class="hint" data-i18n="Applied while indexing. Tool outputs, reasoning and injected instructions are always dropped. Rebuild the index to apply changes to existing sessions.">Applied while indexing. Tool outputs, reasoning and injected instructions are always dropped. Rebuild the index to apply changes to existing sessions.</div>
 <div class="cols"><div class="field"><label data-i18n="Message (characters)">Message (characters)</label><input name="trim.message_chars" type="number" min="200"></div><div class="field"><label data-i18n="Tool call stub (0 = drop)">Tool call stub (0 = drop)</label><input name="trim.tool_call_chars" type="number" min="0"></div><div class="field"><label data-i18n="Tool error (0 = drop)">Tool error (0 = drop)</label><input name="trim.tool_error_chars" type="number" min="0"></div></div>
 <h3 class="formhead" data-i18n="Memory policies">Memory policies</h3><div class="hint" data-i18n="One entry per kind: singleton, stale_after_days, half_life_days, archive_after_days, max_per_scope. See docs/memory-design.md.">One entry per kind: singleton, stale_after_days, half_life_days, archive_after_days, max_per_scope. See docs/memory-design.md.</div>
@@ -78,11 +263,40 @@ html{scrollbar-gutter:stable}.side{flex:0 0 214px}.main{min-width:0;margin:0 aut
 </main></div><div class="notice" id="notice"></div>
 <script>
 const translations = {
+  "OVERVIEW_LEDE": "把各个 coding agent 的会话裁剪、摘要，沉淀成可以审核的长期记忆，每一条都带着证据",
+  "SOURCES_LEDE": "每个来源是一个适配器：会话日志、其他智能体自己的记忆，或一条命令",
+  "From sessions to memory": "从会话到记忆",
+  "Trimmed events": "裁剪后的事件",
+  "Digests": "摘要",
+  "Active memories": "有效记忆",
+  "Add source": "添加来源",
+  "digests": "份摘要",
+  "inputs": "个输入",
+  "demoted": "条降为过期",
+  "scopes": "个范围",
+  "rollups": "份工作日志",
+  "auto": "自动",
+  "model": "模型",
+  "user": "你",
+  "system": "系统",
+  "ok": "完成",
+  "error": "出错",
+  "running": "运行中",
+  "archive": "归档",
+  "demote": "降级",
+  "rescope": "改范围",
+  "pin": "固定",
+  "unpin": "取消固定",
+  "edit": "编辑",
+  "keep": "保留",
+  "restore": "恢复",
+  "merge": "合并",
+  "delete": "删除",
   "Default prompt (read only)": "默认 Prompt（只读）",
   "Prompt placeholders are filled at runtime; your instructions below are appended to this default.": "模板中的占位符会在运行时填入；下方补充要求将追加到此默认 Prompt。",
   "Use Codex": "使用 Codex",
   "Use Claude": "使用 Claude",
-  "Presets set both stages. Save settings to apply; you can edit either command before saving.": "预设同时设置摘要与记忆命令，保存设置后生效；保存前可分别修改。",
+  "Presets set both stages. Save settings to apply; you can edit either command before saving.": "预设同时设置摘要与记忆命令，保存设置后生效；保存前可分别修改",
   "Custom prompts": "自定义 Prompt",
   "Optional instructions added to each built-in prompt. Leave empty for defaults. JSON format and evidence rules remain required.": "补充要求将加入各阶段内置 Prompt，留空使用默认规则。仍须遵守 JSON 格式和证据规则。",
   "Session digest instructions": "会话摘要补充要求",
@@ -147,7 +361,6 @@ const translations = {
   "Proposed changes": "待审核修改",
   "The model may not change pinned, edited or explicitly stated memories on its own": "模型不能自行修改已固定、已编辑或明确表达的记忆",
   "Add any agent with a compatible adapter.": "通过兼容适配器接入任意智能体。",
-  "＋ Add source": "＋ 添加来源",
   "Name": "名称",
   "Kind": "类型",
   "Path (file or directory)": "路径（文件或目录）",
@@ -238,6 +451,14 @@ function applyLanguage() {
 }
 
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
+const ICONS = {
+  chevron: '<path d="m9 18 6-6-6-6"/>',
+  check: '<path d="M20 6 9 17l-5-5"/>',
+  pin: '<path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/>',
+};
+const icon = name => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`;
+const num = v => Number(v || 0).toLocaleString('en-US');
+const scopeLabel = scope => scope === 'global' ? tr('global', '全局') : String(scope || '').replace(/^project:/, '');
 const MAP_FIELDS = ['session', 'ts', 'role', 'content', 'cwd', 'title', 'records'];
 const MAP_KINDS = ['jsonl', 'json', 'command'];
 const STATUS_BADGE = {stale: 'amber', review: 'red', archived: '', superseded: '', merged: '', retired: ''};
@@ -283,18 +504,21 @@ async function load() {
 }
 
 function memoryRow(x, full) {
-  const badges = [`<span class="badge">${esc(x.kind)}</span>`, `<span class="badge violet">${esc(x.scope)}</span>`];
-  if (x.status !== 'active') badges.push(`<span class="badge ${STATUS_BADGE[x.status] ?? ''}">${esc(t(x.status))}</span>`);
-  if (x.origin === 'explicit') badges.push(`<span class="badge green">${t("explicit")}</span>`);
-  if (x.pinned) badges.push(`<span class="badge amber">${t("pinned")}</span>`);
-  const meta = tr(`${x.sources} source${x.sources === 1 ? '' : 's'} · ${Math.round(x.score * 100)}% · confirmed ${ago(x.last_confirmed_at)}`, `${x.sources} 个来源 · ${Math.round(x.score * 100)}% · 确认于${ago(x.last_confirmed_at)}`);
-  if (!full) return `<div class="row">${badges[0]}<div class="rowmain"><div class="rowtitle">${esc(x.title)}</div><div class="rowmeta">${esc(x.scope)} · ${esc(meta)}</div></div></div>`;
+  // [n] is the number of sources behind a memory, like a citation count
+  const cite = `<span class="cite" title="${esc(tr(`${x.sources} sources`, `${x.sources} 个来源`))}">[${x.sources}]</span>`;
+  const meta = [scopeLabel(x.scope)];
+  if (x.kind !== 'default') meta.push(x.kind);
+  if (x.origin === 'explicit') meta.push(t("explicit"));
+  meta.push(`${Math.round(x.score * 100)}%`, tr(`confirmed ${ago(x.last_confirmed_at)}`, `确认于${ago(x.last_confirmed_at)}`));
+  if (!full) return `<div class="row"><div class="rowmain"><div class="rowtitle">${esc(x.title)}${cite}</div><div class="rowmeta">${esc(meta.join(' · '))}</div></div></div>`;
+  const status = x.status === 'active' ? '' : `<span class="badge ${x.status === 'review' ? 'red' : x.status === 'stale' ? 'amber' : ''}">${esc(t(x.status))}</span>`;
+  const pin = x.pinned ? `<span class="flag-icon" title="${esc(t("pinned"))}">${icon('pin')}</span>` : '';
   const live = ['active', 'stale'].includes(x.status);
   const acts = [`<button class="btn mini" data-act="${x.pinned ? 'unpin' : 'pin'}">${x.pinned ? t("Unpin") : t("Pin")}</button>`, `<button class="btn mini" data-act="edit">${t("Edit")}</button>`,
     x.status === 'review' ? `<button class="btn mini" data-act="keep">${t("Keep")}</button>` : live ? `<button class="btn mini" data-act="archive">${t("Archive")}</button>` : `<button class="btn mini" data-act="restore">${t("Restore")}</button>`,
-    `<button class="btn mini" data-act="detail">${t("Details")}</button>`, `<button class="btn mini" data-act="delete">${t("Delete")}</button>`].join('');
-  return `<div class="mrow" data-id="${x.id}"><div class="mhead">${badges.join('')}<div class="rowtitle">${esc(x.title)}</div><div class="rowactions">${acts}</div></div>
-    <div class="rowbody">${esc(x.content)}</div><div class="rowmeta">${esc(meta)}</div><div class="slot"></div></div>`;
+    `<button class="btn mini" data-act="detail">${t("Details")}</button>`, `<button class="btn mini danger" data-act="delete">${t("Delete")}</button>`].join('');
+  return `<div class="mrow" data-id="${x.id}"><div class="mhead">${status}<div class="rowtitle">${esc(x.title)}${cite}</div>${pin}<div class="rowactions">${acts}</div></div>
+    <div class="rowbody">${esc(x.content)}</div><div class="rowmeta">${esc(meta.join(' · '))}</div><div class="slot"></div></div>`;
 }
 
 const JOB_STAGES = ['lifecycle', 'digest', 'consolidate', 'compact', 'rollup'];
@@ -304,58 +528,58 @@ function stageName(stage) {
   return names[stage] ? tr(...names[stage]) : stage;
 }
 function duration(start, end) {
-  const seconds = Math.max(0, Math.floor(((end ? new Date(end) : new Date()) - new Date(start)) / 1000));
-  return `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
+  const seconds = Math.max(0, Math.floor(((end ? new Date(end) : new Date()) - new Date(start)) / 1000)), m = Math.floor(seconds / 60), sec = seconds % 60;
+  return m ? tr(`${m}m ${sec}s`, `${m} 分 ${sec} 秒`) : tr(`${sec}s`, `${sec} 秒`);
 }
 function renderProgress() {
+  // The step panel shows while a run is going or after one failed; a finished run is one line under Pipeline runs
   const job = state.status?.job;
-  $('#memoryProgress').hidden = !job?.started_at;
+  $('#memoryProgress').hidden = !(job?.running || (job?.error && job?.started_at));
   if (!job?.started_at) return;
-  $('#progressTitle').textContent = job.running ? tr('Updating memory', '正在更新记忆')
-    : job.error ? tr('Memory update failed', '记忆更新失败') : tr('Memory updated', '记忆更新完成');
-  $('#progressElapsed').textContent = tr('Elapsed: ', '耗时：') + duration(job.started_at, job.finished_at);
+  $('#progressTitle').textContent = job.running ? tr('Updating memory', '正在更新记忆') : tr('Memory update failed', '记忆更新失败');
+  $('#progressElapsed').textContent = duration(job.started_at, job.finished_at);
   const done = job.completed_steps || JOB_STAGES.slice(0, Math.max(0, JOB_STAGES.indexOf(job.step)));
   $('#progressSteps').innerHTML = JOB_STAGES.map((stage, i) => {
     const completed = done.includes(stage), current = stage === job.step && !completed;
     const status = completed ? 'done' : current ? (job.error ? 'failed' : 'current') : '';
-    return `<li class="${status}" ${current ? 'aria-current="step"' : ''}>${completed ? '✓' : i + 1} · ${esc(stageName(stage))}${job.batch_counts?.[stage] ? ` · ${job.batch_counts[stage]} ${tr('batches', '批完成')}` : ''}</li>`;
+    const count = job.batch_counts?.[stage] ? ` · ${job.batch_counts[stage]} ${tr('batches', '批')}` : '';
+    return `<li class="${status}" ${current ? 'aria-current="step"' : ''}>${completed ? icon('check') : `<span class="step-n">${i + 1}</span>`}${esc(stageName(stage))}${count}</li>`;
   }).join('');
   const p = job.progress || job.result;
-  $('#progressInfo').textContent = p ? tr(
-    `${p.digests || 0} digests · ${p.consolidations || 0} updates · ${p.merged || 0} merged · ${p.rollups || 0} work logs`,
-    `${p.digests || 0} 个摘要 · ${p.consolidations || 0} 批记忆更新 · ${p.merged || 0} 条已合并 · ${p.rollups || 0} 份工作日志`) : tr(
+  $('#progressInfo').textContent = p ? jobSummary(p) : tr(
     `${state.status.counts.to_digest} sessions awaiting digest · ${state.status.counts.inputs} inputs awaiting merge`,
     `${state.status.counts.to_digest} 个会话待摘要 · ${state.status.counts.inputs} 个输入待合并`);
-  $('#progressWaiting').textContent = job.error || (job.running ? job.batch_started_at
-    ? tr('Processing batch / waiting for model response · ', '正在处理批次 / 等待模型返回 · ') + duration(job.batch_started_at)
-    : job.completed_steps ? tr('Preparing next step…', '正在准备下一步…') : tr('Processing current stage…', '正在处理当前阶段…') : '');
+  $('#progressWaiting').textContent = job.error || (job.batch_started_at
+    ? tr('Waiting for the model · ', '等待模型返回 · ') + duration(job.batch_started_at)
+    : tr('Preparing the next step', '正在准备下一步'));
 }
 
 function render() {
   renderProgress();
   const {counts, config: c, latest, job, batches, digests} = state.status, ss = state.sessions, mm = state.memories, ms = counts.memories;
-  $('#sessionCount').textContent = counts.sessions;
-  $('#eventCount').textContent = counts.events;
-  $('#importCount').textContent = counts.imports;
-  $('#memoryCount').textContent = ms.active || 0;
-  $('#staleCount').textContent = ms.stale || 0;
-  $('#toDigest').textContent = counts.to_digest;
-  $('#inputCount').textContent = counts.inputs;
-  $('#inProgress').textContent = counts.in_progress ? tr(`${counts.in_progress} in progress`, `${counts.in_progress} 项进行中`) : t("none in progress");
-  $('#autoState').textContent = !c.memory_agent_command ? t("agent not configured") : c.auto_memory ? t("automatic") : t("manual");
-  $('#attentionPills').innerHTML = [[counts.proposals, 'proposals'], [ms.review || 0, t("need review")]].filter(([n]) => n)
-    .map(([n, l]) => `<span class="pill" style="color:var(--amber)">${n} ${t(l)}</span>`).join('') || `<span class="pill violet">${t("nothing waiting")}</span>`;
-  $('#jobState').textContent = job.running ? tr(`Updating memory · ${stageName(job.step)}…`, `正在更新记忆 · ${stageName(job.step)}…`) : t("Watching");
+  $('#sessionCount').textContent = num(counts.sessions);
+  $('#eventCount').textContent = num(counts.events);
+  $('#digestCount').textContent = num(counts.digests);
+  $('#memoryCount').textContent = num(ms.active);
+  $('#sessionNote').textContent = tr(`and ${num(counts.imports)} agent memories`, `另有 ${num(counts.imports)} 条智能体记忆`);
+  $('#eventNote').textContent = counts.in_progress ? tr(`${counts.in_progress} sessions in progress`, `${counts.in_progress} 个会话进行中`) : tr('no session in progress', '没有进行中的会话');
+  $('#digestNote').textContent = tr(`${counts.to_digest} to digest · ${counts.inputs} to merge`, `待摘要 ${counts.to_digest} · 待合并 ${counts.inputs}`);
+  $('#memoryNote').textContent = tr(`${ms.stale || 0} stale · ${ms.review || 0} to review`, `过期 ${ms.stale || 0} · 待审核 ${ms.review || 0}`);
+  $('#attention').textContent = counts.proposals ? tr(`${counts.proposals} proposed changes to review`, `${counts.proposals} 条修改建议待审批`) : '';
+  $('#autoState').textContent = !c.memory_agent_command ? t("agent not configured") : c.auto_memory ? tr('Updates automatically', '自动更新') : tr('Updates manually', '手动更新');
+  $('#jobState').textContent = job.running ? tr(`Updating memory · ${stageName(job.step)}`, `正在更新记忆 · ${stageName(job.step)}`) : t("Watching");
+  $('.top .dot').classList.toggle('busy', !!job.running);
   $('#runMemory').disabled = job.running;
-  $('#jobError').textContent = job.error ? t('Last error: ') + job.error : '';
+  $('#jobError').textContent = !job.finished_at || job.running ? '' : job.error ? tr(`Last run failed ${ago(job.finished_at)}`, `上次运行失败 · ${ago(job.finished_at)}`)
+    : tr(`Last run ${ago(job.finished_at)} · ${duration(job.started_at, job.finished_at)} · `, `上次运行 ${ago(job.finished_at)} · 耗时 ${duration(job.started_at, job.finished_at)} · `) + jobSummary(job.result);
   $('#lastSync').textContent = latest ? '· ' + ago(latest) : '';
-  $('#sourcePills').innerHTML = Object.entries(c.sources).map(([k, v]) => `<span class="pill ${v.enabled ? 'ok' : ''}">${esc(k)} ${v.enabled ? tr('· on', '· 开启') : tr('· off', '· 关闭')}</span>`).join('');
+  $('#sourcePills').innerHTML = Object.entries(c.sources).map(([k, v]) => `<span class="src ${v.enabled ? 'on' : ''}" title="${esc(v.enabled ? tr('on', '开启') : tr('off', '关闭'))}">${esc(k)}</span>`).join('');
 
-  $('#digestList').innerHTML = digests.map(d => `<div class="row"><span class="badge">${esc(d.project || '—')}</span><div class="rowmain"><div class="rowtitle">${esc(d.title || d.session_id)}</div><div class="rowbody">${esc(d.body)}</div></div><span class="sub">${ago(d.ts_end)}</span></div>`).join('') || `<div class="empty">${t("Digests appear once sessions go idle and memory is updated")}</div>`;
+  $('#digestList').innerHTML = digests.map(d => `<div class="row"><div class="rowmain"><div class="rowtitle">${esc(d.title || d.session_id)}</div><div class="rowmeta">${esc(d.project || '—')} · ${ago(d.ts_end)}</div><div class="rowbody clamp">${esc(d.body)}</div></div></div>`).join('') || `<div class="empty">${t("Digests appear once sessions go idle and memory is updated")}</div>`;
   $('#ledger').innerHTML = (state.memoryStatus === 'active' ? mm : []).slice(0, 8).map(x => memoryRow(x, false)).join('') || `<div class="empty">${t("No memories yet")}</div>`;
   $('#batchList').innerHTML = batches.map(b => {
-    const st = JSON.parse(b.stats || '{}'), info = b.error || Object.entries(st).filter(([, v]) => typeof v === 'number' && v).map(([k, v]) => `${v} ${k}`).join(', ');
-    return `<div class="row"><span class="badge ${b.status === 'error' ? 'red' : b.status === 'ok' ? 'green' : 'amber'}">${esc(b.kind)}</span><div class="rowmain"><div class="rowtitle">${esc(info || b.status)}</div><div class="rowmeta">${esc(b.trigger)} · ${ago(b.started_at)}</div></div></div>`;
+    const st = JSON.parse(b.stats || '{}'), info = b.error || Object.entries(st).filter(([, v]) => typeof v === 'number' && v).map(([k, v]) => `${v} ${t(k)}`).join(' · ');
+    return `<div class="row"><span class="run-kind">${esc(stageName(b.kind))}</span><div class="rowmain"><div class="rowtitle ${b.status === 'error' ? 'tag-neg' : ''}">${esc(info || t(b.status === 'ok' ? 'no changes' : b.status))}</div><div class="rowmeta">${esc(t(b.trigger))} · ${ago(b.started_at)}</div></div></div>`;
   }).join('') || `<div class="empty">${t("No runs yet")}</div>`;
 
   $('#sessionTotal').textContent = tr(`${ss.length} of ${counts.sessions} sessions`, `${ss.length} / ${counts.sessions} 个会话`);
@@ -363,7 +587,7 @@ function render() {
   sessionDetail.remove();
   $('#sessionTable').innerHTML = ss.map(x => {
     const done = x.digested_seq >= x.last_seq ? t("yes") : x.digested_seq >= 0 ? t("partly") : t("no");
-    return `<tr class="clickable" data-session="${esc(x.id)}"><td><span class="badge">${esc(x.source)}</span></td><td><button class="session-expander" type="button" aria-expanded="${state.openSession === x.id}" aria-controls="sessionDetail" aria-label="${esc(tr('Toggle session details', '展开或折叠会话详情'))}"><span aria-hidden="true">${state.openSession === x.id ? '▾' : '▸'}</span></button>${esc(x.title || x.id)}</td><td>${esc(x.project || '—')}</td><td>${x.event_count || 0}</td><td>${done}</td><td>${ago(x.updated_at)}</td></tr>`;
+    return `<tr class="clickable" data-session="${esc(x.id)}"><td><span class="badge">${esc(x.source)}</span></td><td><div class="cell-title"><button class="session-expander" type="button" aria-expanded="${state.openSession === x.id}" aria-controls="sessionDetail" aria-label="${esc(tr('Toggle session details', '展开或折叠会话详情'))}">${icon('chevron')}</button><span class="text">${esc(x.title || x.id)}</span></div></td><td class="ellipsis" title="${esc(x.cwd || '')}">${esc(x.project || '—')}</td><td class="num">${num(x.event_count)}</td><td class="quiet">${done}</td><td class="quiet">${ago(x.updated_at)}</td></tr>`;
   }).join('') || `<tr><td colspan="6" class="empty">${t("No sessions yet")}</td></tr>`;
 
   $('#sessions').append(sessionDetail);
@@ -378,18 +602,19 @@ function render() {
   $('#proposalBox').hidden = !state.proposals.length;
   $('#proposalList').innerHTML = state.proposals.map(p => {
     const pl = JSON.parse(p.payload);
-    return `<div class="mrow proposal" data-proposal="${p.id}"><div class="mhead"><span class="badge amber">${esc(p.op)}</span><span class="badge violet">${esc(p.scope)}</span><div class="rowtitle">${esc(p.title)}</div><div class="rowactions"><button class="btn mini" data-accept="1">${t("Accept")}</button><button class="btn mini" data-accept="0">${t("Reject")}</button></div></div>
-      <div class="rowmeta">${tr("Now: ", "当前：")}${esc(p.content)}</div><div class="rowbody">${p.op === 'retire' ? tr('Retire: ', '停用：') + esc(pl.reason || '') : tr('Proposed: ', '建议：') + esc(pl.content)}</div><div class="rowmeta">${esc(p.reason)} · ${tr("evidence", "证据")}: ${esc((pl.evidence || []).map(e => e.quote).join(' / '))}</div></div>`;
+    return `<div class="mrow proposal" data-proposal="${p.id}"><div class="mhead"><span class="badge amber">${esc(t(p.op))}</span><div class="rowtitle">${esc(p.title)}</div><div class="rowactions"><button class="btn mini" data-accept="1">${t("Accept")}</button><button class="btn mini" data-accept="0">${t("Reject")}</button></div></div>
+      <div class="rowmeta">${esc(scopeLabel(p.scope))} · ${tr("now: ", "当前：")}${esc(p.content)}</div><div class="rowbody">${p.op === 'retire' ? esc(pl.reason || '') : esc(pl.content)}</div><div class="rowmeta">${esc(p.reason)} · ${esc((pl.evidence || []).map(e => `「${e.quote}」`).join(' '))}</div></div>`;
   }).join('');
 
-  $('#sourceList').innerHTML = Object.entries(c.sources).map(([k, v]) => `<div class="source-card"><div><div class="rowtitle"><span class="badge">${esc(v.kind || 'jsonl')}</span>　${esc(k)}</div><div class="rowmeta">${esc(v.path || v.command || '')}</div></div><div class="rowactions" style="align-items:center"><button class="btn mini" data-edit="${esc(k)}">${t("Edit")}</button><button class="switch ${v.enabled ? 'on' : ''}" data-toggle="${esc(k)}"><span></span></button></div></div>`).join('') || `<div class="empty">${t("No sources")}</div>`;
+  $('#sourceList').innerHTML = Object.entries(c.sources).map(([k, v]) => `<div class="source-card"><div class="rowmain"><div class="rowtitle">${esc(k)}${(v.kind || 'jsonl') !== k ? `<span class="badge">${esc(v.kind || 'jsonl')}</span>` : ''}</div><div class="rowmeta">${esc(v.path || v.command || '')}</div></div><div class="rowactions"><button class="btn mini" data-edit="${esc(k)}">${t("Edit")}</button><button class="switch ${v.enabled ? 'on' : ''}" data-toggle="${esc(k)}" aria-pressed="${!!v.enabled}" aria-label="${esc(k)}"><span></span></button></div></div>`).join('') || `<div class="empty">${t("No sources")}</div>`;
 }
 
 async function showDetail(id) {
   const row = $(`#memoryList .mrow[data-id="${id}"]`); if (!row) return;
   const d = await api('/api/memory?id=' + id), content = v => { try { return JSON.parse(v).content; } catch { return ''; } };
-  row.querySelector('.slot').innerHTML = `<div class="detail"><h4>${t("Evidence")}</h4>${d.evidence.map(e => `<div class="line">${e.verified ? '✓' : '·'} 「${esc(e.quote)}」 <span class="sub">${esc(e.source_kind)} ${esc(e.ref)}${e.from_seq != null ? ` #${e.from_seq}–${e.to_seq}` : ''} · ${esc(e.op)} · ${ago(e.observed_at)}</span></div>`).join('') || `<div class="line">${t("none")}</div>`}
-    <h4>${t("History")}</h4>${d.versions.map(v => `<div class="line"><b>${esc(v.op)}</b> ${tr("by", "操作人：")} ${esc(v.actor)} · ${ago(v.created_at)}${v.note ? ' · ' + esc(v.note) : ''}${v.before && content(v.before) !== content(v.after) ? `<div class="sub">${esc(content(v.before))} → ${esc(content(v.after))}</div>` : ''}</div>`).join('')}</div>`;
+  const evidence = d.evidence.map((e, i) => `<div class="line"><span class="evidence-n">[${i + 1}]</span><div class="rowmain"><div>「${esc(e.quote)}」${e.verified == 2 ? `<span class="verified" title="${esc(tr("Found word for word in the user's own message", '在用户自己的消息里逐字找到'))}">${icon('check')}</span>` : e.verified ? `<span class="verified in-digest" title="${esc(tr('Found word for word in the digest', '在摘要里逐字找到'))}">${icon('check')}</span>` : ''}</div><div class="rowmeta" title="${esc(e.ref)}">${esc(e.source_kind)} ${esc(e.ref)}${e.from_seq != null ? ` #${e.from_seq}–${e.to_seq}` : ''} · ${esc(t(e.op))} · ${ago(e.observed_at)}</div></div></div>`).join('');
+  const history = d.versions.map(v => `<div class="line"><span class="evidence-n">${esc(t(v.op))}</span><div class="rowmain"><div>${esc(t(v.actor))} · ${ago(v.created_at)}${v.note ? ' · ' + esc(v.note) : ''}</div>${v.before && content(v.before) !== content(v.after) ? `<div class="rowbody">${esc(content(v.before))} → ${esc(content(v.after))}</div>` : ''}</div></div>`).join('');
+  row.querySelector('.slot').innerHTML = `<div class="detail"><h4>${t("Evidence")}</h4>${evidence || `<div class="line">${t("none")}</div>`}<h4>${t("History")}</h4>${history}</div>`;
 }
 
 function fillSettings() {
@@ -415,7 +640,6 @@ function mountSessionDetail() {
     const expanded = row.dataset.session === state.openSession;
     row.classList.toggle('expanded', expanded);
     row.querySelector('.session-expander').setAttribute('aria-expanded', String(expanded));
-    row.querySelector('.session-expander span').textContent = expanded ? '▾' : '▸';
   });
   const row = rows.find(row => row.dataset.session === state.openSession);
   if (!row) {
