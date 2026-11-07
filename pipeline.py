@@ -15,10 +15,12 @@ from pathlib import Path
 import memory as mem
 from adapters import MEMORY_AGENT_MARK, clip, now_iso, redact
 from agent import run_agent
-from store import config, conn, project_name, projects_touched, since_cutoff
+from store import config, conn, instruction_docs, project_name, projects_touched, since_cutoff
 
 TOOL_RUN_CHARS = 300
 PREVIOUS_DIGEST_CHARS = 1500
+INSTRUCTION_FILE_CHARS = 6000
+INSTRUCTION_CONTEXT_CHARS = 20000
 MEMORY_CONTEXT_CHARS = 30000
 COMPACT_CONTEXT_CHARS = 60000
 ROLLUPS_PER_RUN = 10
@@ -30,52 +32,69 @@ DIGEST_PROMPT = MEMORY_AGENT_MARK + """
 对每个会话给出：
 - project：这段内容主要在做哪个项目。优先从标题行的项目里选；工作在启动目录下的某个子项目里进行时，写那个子目录名；跨多个项目或不针对具体项目时，用启动目录的项目。
 - skip：只是测试、试运行或简单问答，以后不需要知道任何内容时为 true，此时不写 digest。拿不准就写摘要。
-- digest：一段中文摘要，5–10 行，只写会话里实际发生的事，不推测：
+- digest：一段中文摘要，5–12 行，只写会话里实际发生的事，不推测：
   - 目标：用户想做什么
   - 结果：做成了什么，停在哪里
   - 决定：做出的选择及理由。写清是用户决定的，还是助手提出、用户同意的；助手提议而用户没有表态的不算决定
-  - 问题：遇到的问题和解决办法
+  - 纠正：用户纠正 agent 的地方，agent 原来怎么以为、实际是怎样
+  - 问题：遇到的问题、查到的真正原因和解决办法
+  - 环境：这次了解到的机器、服务、工具、账号、目录用途等情况
   - 遗留：没完成或等用户决定的事
   - 用户原话：用户明确表达的要求、偏好、纠正或决定，用「」逐字引用用户消息里的原文，不改写、不拼接
-  没有内容的项省略。不要写入密钥、密码、token。
+  没有内容的项省略。不要写入密钥、密码、token，也不写健康、财务、行踪、家庭、身份等个人隐私。
 
 只输出 JSON：{"digests":[{"session":"S1","project":"项目名","skip":false,"digest":"..."}]}
 """
 
-CONSOLIDATE_PROMPT = MEMORY_AGENT_MARK + """
-你在维护一份长期记忆。下面是已有的相关记忆（M 开头），以及新的输入：会话摘要（D 开头）和其他 agent 自己记下的记忆（X 开头）。
+# What each built-in kind holds; the consolidation prompt lists them.
+KIND_GUIDE = {
+    "user": "关于用户：明确的要求和偏好、做事的方式、长期在追求的目标，以及常被 agent 误解的地方",
+    "environment": "环境：机器和它们之间的连接，什么服务在哪里跑、什么版本，可用的 agent、工具和账号，额度限制，环境对操作的反应",
+    "works": "项目：每个项目是什么、为什么存在、处在什么阶段（在做、搁置、放弃、只是参考），项目之间的关系（副本、依赖、取代），大的或别人的代码库里难找的入口",
+    "history": "经历：做过的决定和理由、否定过的方案、方向的转变、实验和调研的结论及其所在位置",
+    "practice": "做法：反复做的操作怎么做才行得通，失败的真正原因和解决办法",
+    "agent": "agent 自己：每个 agent 擅长什么、在这里表现如何，agent 在这里犯过的错和被纠正的方式",
+}
 
-长期记忆只收以后的会话还用得上的信息：
-- 用户的要求、偏好和纠正，以后遇到同类情况仍然适用
-- 做出的决定及理由，包括否定过的方案
-- 不看代码和 git 记录就无法知道的事实：环境、工具、账号、外部位置、约定
+CONSOLIDATE_PROMPT = MEMORY_AGENT_MARK + """
+你在维护一个 agent 对这套系统的长期记忆：它在这里工作，要越来越熟悉这里的环境、项目、做事方式和一起工作的用户。
+下面是已有的相关记忆（M 开头）、agent 已经会读到的说明文件，以及新的会话摘要（D 开头）。
+
+记之前先回答三个问题，有一个答不上就不记：
+1. 以后什么情况下会用上？说不出具体情况就不记。
+2. 到时候在现场能自己弄清楚吗？用 ls、grep、读文件几分钟就能知道的不记；只在用户脑子里、要试错才知道、要在大量代码里找的才记。
+3. 多久会变？很快就会变的不记，例如进度、测试通过数、是否已提交、“截至某日尚未完成”。
+最有价值的输入是用户的纠正（agent 以为的和实际不一样的地方），以及失败后找到的真正原因。
+
 不要记：
-- 进度和状态，例如测试通过数、是否已提交、“截至某日尚未完成”。这些属于工作日志
-- 能直接从代码、文档或 git 历史里读到的实现细节
-- 一次性任务的执行过程、临时调试步骤、测试会话
+- 个人隐私：健康、财务、行踪、家庭、身份等个人生活信息，即使和工作有间接关系
+- 说明文件里已经写过的内容
+- 一次性问答的答案本身；问题透露出的长期兴趣可以记
+- 只对那一次有意义的过程细节
 - 助手提出而用户没有采纳的建议
-- 与工作无关的个人生活信息
+
+kind 只能是下面之一：
+{kinds}
 
 根据输入输出对记忆的操作：
 - add：新的、值得长期记住的信息。
 - confirm：已有记忆在输入里再次得到印证，内容不变。
-- revise：补充或修正已有记忆的细节，给出完整的新内容。
+- revise：补充或修正已有记忆，给出完整的新内容；kind 不对时一并给出正确的 kind。
 - supersede：输入与已有记忆冲突，给出取而代之的新内容。
-- retire：已有记忆不再成立，例如方案已放弃、描述的状态已经过去，或它本来就属于上面“不要记”的内容。
+- retire：已有记忆不再成立，例如方案已放弃、描述的状态已经过去，或它属于上面“不要记”的内容。
 规则：
 - 只依据输入，不编造；不写密钥、密码、token。
-- 每条记忆只陈述一件事，脱离上下文也能看懂；日期写成绝对日期。
-- 每个操作都必须带 evidence：[{"input":"D1","quote":"..."}]，quote 逐字摘自该输入。
+- 每条记忆只陈述一件事，脱离上下文也能看懂；日期写成绝对日期。title 是一行索引，只看 title 就要能判断什么时候需要展开它。
+- 每个操作都必须带 evidence：[{"input":"D1","quote":"..."}]，quote 逐字摘自该输入。retire 一条与说明文件重复的记忆时，可以引用本批任一输入。
 - origin：证据是用户原话（摘要里用「」引用的内容），并且记忆没有超出原话的意思，为 explicit；否则为 inferred。
-- scope：用户对 agent 工作方式的通用要求用 "global"，即使是在某个项目里说的；只对某个项目成立的用 "project:<项目名>"，项目名只能取自证据所在输入标题行的 project 或“涉及”。
-- kind 只能是：{kinds}
+- scope：对 agent 工作方式的通用要求、和项目无关的环境与做法用 "global"，即使是在某个项目里说的；只对某个项目成立的用 "project:<项目名>"，项目名只能取自证据所在输入标题行的 project 或“涉及”。
 - 没有需要做的就输出空列表。
 
 只输出 JSON：
 {"ops":[
- {"op":"add","kind":"default","scope":"global","title":"短标题","content":"...","origin":"explicit","evidence":[{"input":"D1","quote":"..."}]},
+ {"op":"add","kind":"user","scope":"global","title":"短标题","content":"...","origin":"explicit","evidence":[{"input":"D1","quote":"..."}]},
  {"op":"confirm","id":"M2","evidence":[{"input":"D1","quote":"..."}]},
- {"op":"revise","id":"M3","title":"...","content":"...","origin":"inferred","evidence":[...]},
+ {"op":"revise","id":"M3","kind":"practice","title":"...","content":"...","origin":"inferred","evidence":[...]},
  {"op":"supersede","id":"M4","title":"...","content":"...","origin":"explicit","evidence":[...]},
  {"op":"retire","id":"M5","reason":"...","evidence":[...]}
 ]}
@@ -286,7 +305,7 @@ def digest_step(cfg, trigger) -> dict | None:
 # ---- 2. consolidation ------------------------------------------------------------------
 
 def pending_inputs(c) -> list[dict]:
-    """Unconsumed digests and changed imports, oldest first."""
+    """Unconsumed digests, oldest first. Other agents' own memories are shown in the UI, not consolidated."""
     items = []
     for d in c.execute("SELECT d.*, s.source FROM digests d LEFT JOIN sessions s ON s.id=d.session_id WHERE d.consumed_at IS NULL"):
         projects = [p for p in dict.fromkeys([d["project"], *json.loads(d["projects"] or "[]")]) if p]  # project wins after a rename
@@ -294,10 +313,6 @@ def pending_inputs(c) -> list[dict]:
         items.append({"type": "digest", "row": d, "observed_at": d["ts_end"] or d["created_at"], "projects": projects,
                       "header": f"会话摘要 · {d['source'] or '-'} · project={d['project'] or '-'}{also} · {(d['ts_end'] or '')[:10]}",
                       "text": d["body"]})
-    for x in c.execute("SELECT * FROM imports WHERE removed_at IS NULL AND (consumed_hash IS NULL OR consumed_hash != hash)"):
-        items.append({"type": "import", "row": x, "observed_at": x["updated_at"], "projects": [x["project"]] if x["project"] else [],
-                      "header": f"{x['source']} 的记忆 · project={x['project'] or '-'} · 修改于 {(x['updated_at'] or '')[:10]}",
-                      "text": f"{x['title']}\n{x['body']}"})
     items.sort(key=lambda i: i["observed_at"] or "")
     return items
 
@@ -306,6 +321,24 @@ def user_text(c, session_id, from_seq, to_seq) -> str:
     """What the user actually typed in a digested range, to check quotes claimed as theirs."""
     return "\n".join(r[0] for r in c.execute("SELECT body FROM events WHERE session_id=? AND role='user' AND kind='message' AND seq BETWEEN ? AND ?",
                                                 (session_id, from_seq, to_seq)))
+
+
+def kind_list(cfg) -> str:
+    """Built-in kinds with what they hold, then any custom kind from the policy table."""
+    kinds = [k for k in cfg["memory_policies"] if k != "default"]
+    return "\n".join(f"- {k}：{KIND_GUIDE.get(k, '自定义类型')}" for k in kinds)
+
+
+def instruction_context(c, cfg, projects) -> str:
+    """Global instruction files first, then those of the batch's projects, within INSTRUCTION_CONTEXT_CHARS."""
+    out, used = [], 0
+    for d in instruction_docs(c, cfg, projects, INSTRUCTION_FILE_CHARS):
+        block = f"### {d['path']}（{'全局' if d['scope'] == 'global' else '项目 ' + d['scope']}）\n{d['text']}"
+        if used + len(block) > INSTRUCTION_CONTEXT_CHARS:
+            break
+        out.append(block)
+        used += len(block) + 2
+    return "\n\n".join(out) or "（无）"
 
 
 def memory_context(c, cfg, scopes):
@@ -334,36 +367,30 @@ def consolidate_step(cfg, trigger) -> dict | None:
         if not items:
             return None
         picked, blocks, inputs, room = [], [], {}, cfg["pipeline"]["consolidate_context_chars"]
-        counters = {"digest": 0, "import": 0}
         for it in items:
             block_len = len(it["header"]) + len(it["text"]) + 10
             if picked and block_len > room:
                 break
-            counters[it["type"]] += 1
-            alias = ("D" if it["type"] == "digest" else "X") + str(counters[it["type"]])
+            alias = f"D{len(picked) + 1}"
             row = it["row"]
             inputs[alias] = {"source_kind": "session", "ref": row["session_id"], "from_seq": row["from_seq"], "to_seq": row["to_seq"],
                              "text": it["text"], "observed_at": it["observed_at"], "projects": it["projects"],
-                             "user_text": user_text(c, row["session_id"], row["from_seq"], row["to_seq"])} if it["type"] == "digest" else \
-                            {"source_kind": "import", "ref": row["id"], "from_seq": None, "to_seq": None, "text": it["text"],
-                             "observed_at": it["observed_at"], "projects": it["projects"]}
+                             "user_text": user_text(c, row["session_id"], row["from_seq"], row["to_seq"])}
             blocks.append(f"### {alias} · {it['header']}\n{it['text']}")
             picked.append(it)
             room -= block_len
         scopes = {"global"} | {f"project:{p}" for it in picked for p in it["projects"]}
         mem_aliases, mem_text = memory_context(c, cfg, sorted(scopes))
-        prompt = (stage_prompt(cfg, "consolidate", CONSOLIDATE_PROMPT.replace("{kinds}", " / ".join(cfg["memory_policies"])))
-                  + "\n## 已有记忆\n" + mem_text + "\n\n## 输入\n" + "\n\n".join(blocks))
+        prompt = (stage_prompt(cfg, "consolidate", CONSOLIDATE_PROMPT.replace("{kinds}", kind_list(cfg)))
+                  + "\n## 已有记忆\n" + mem_text + "\n\n## 已有说明文件\n" + instruction_context(c, cfg, {p for it in picked for p in it["projects"]})
+                  + "\n\n## 输入\n" + "\n\n".join(blocks))
 
         def work(bid):
             result = run_agent(cfg["memory_agent_command"], prompt, cfg["memory_agent_timeout_seconds"])
             stats = mem.apply_ops(c, cfg, result.get("ops"), inputs, mem_aliases, bid)
             now = now_iso()
             for it in picked:
-                if it["type"] == "digest":
-                    c.execute("UPDATE digests SET consumed_at=? WHERE id=?", (now, it["row"]["id"]))
-                else:
-                    c.execute("UPDATE imports SET consumed_hash=? WHERE id=?", (it["row"]["hash"], it["row"]["id"]))
+                c.execute("UPDATE digests SET consumed_at=? WHERE id=?", (now, it["row"]["id"]))
             stats["demoted"] = mem.enforce_caps(c, cfg, bid)
             stats["inputs"] = len(picked)
             return stats

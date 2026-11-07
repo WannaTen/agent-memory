@@ -72,6 +72,18 @@ class CoreTest(unittest.TestCase):
         _, m = self.add(content="另一条", inputs=imported)
         self.assertEqual(m["origin"], "inferred")
 
+    def test_kinds_are_built_in_and_revise_can_reclassify(self):
+        self.assertTrue(set(store.KIND_POLICIES) < set(self.cfg["memory_policies"]))
+        self.assertEqual(mem.policy(self.cfg, "user")["stale_after_days"], 365)
+        r = self.apply([{"op": "add", "kind": "practice", "content": "先跑测试", "evidence": [{"input": "D1", "quote": "以后都用中文回复"}]},
+                        {"op": "add", "kind": "bogus", "content": "未知类型", "evidence": [{"input": "D1", "quote": "以后都用中文回复"}]}])
+        kinds = {m["content"]: m["kind"] for m in self.c.execute("SELECT * FROM memories")}
+        self.assertEqual(kinds, {"先跑测试": "practice", "未知类型": "default"})
+        mid = self.c.execute("SELECT id FROM memories WHERE content='未知类型'").fetchone()[0]
+        self.apply([{"op": "revise", "id": "M1", "kind": "user", "content": "用户要求用中文", "evidence": [{"input": "D1", "quote": "以后都用中文回复"}]}],
+                   aliases={"M1": mid})
+        self.assertEqual(mem.get(self.c, mid)["kind"], "user")
+
     def test_duplicate_add_becomes_confirm_and_sources_count_once(self):
         _, m = self.add()
         r, _ = self.add(content="始终用中文回复。")
@@ -194,12 +206,9 @@ class ImportsTest(unittest.TestCase):
         self.assertEqual(store.scan()["imports"], 1)
         self.assertEqual(store.scan()["imports"], 0)
         c = store.conn()
-        c.execute("UPDATE imports SET consumed_hash=hash")
-        c.commit()
-        self.assertEqual(len(pipeline.pending_inputs(c)), 0)
         f.write_text("第二版")
         store.scan()
-        self.assertEqual(len(pipeline.pending_inputs(c)), 1)
+        self.assertEqual(c.execute("SELECT body FROM imports").fetchone()[0], "第二版")
         self.assertEqual(c.execute("SELECT project FROM imports").fetchone()[0], "proj")
         f.unlink()
         store.scan()
@@ -214,13 +223,13 @@ log = pathlib.Path(sys.argv[1])
 with log.open("a") as f:
     f.write(json.dumps(prompt) + "\\n")
 replies = json.loads(log.with_name("reply.json").read_text()) if log.with_name("reply.json").exists() else {}
-stage = next((k for k, mark in (("digest", "会话写摘要"), ("consolidate", "维护一份长期记忆")) if mark in prompt), "")
+stage = next((k for k, mark in (("digest", "会话写摘要"), ("consolidate", "维护一个 agent")) if mark in prompt), "")
 if stage in replies:
     out = replies[stage]
 elif "你在为 coding-agent 会话写摘要" in prompt:
     aliases = re.findall(r"^### (S\\d+)", prompt, re.M)
     out = {"digests": [{"session": a, "digest": "目标：测试\\n用户原话：「以后都用中文回复」"} for a in aliases]}
-elif "你在维护一份长期记忆" in prompt:
+elif "你在维护一个 agent" in prompt:
     inputs = re.findall(r"^### ([DX]\\d+)", prompt, re.M)
     d = next(i for i in inputs if i.startswith("D")) if any(i.startswith("D") for i in inputs) else inputs[0]
     if re.search(r"^M1 ", prompt, re.M):
@@ -247,6 +256,7 @@ class PipelineTest(unittest.TestCase):
         store.save_config({
             "summarize_since_days": 0,
             "memory_agent_command": f"{sys.executable} -I {self.src / 'agent.py'} {self.log}",
+            "instruction_files": [],
             "sources": {"claude": {"kind": "claude", "enabled": True, "path": str(self.src)}},
         })
 
@@ -364,18 +374,34 @@ class PipelineTest(unittest.TestCase):
         with patch.object(pipeline, "now_iso", return_value=later):
             self.assertTrue(pipeline.has_pending_work())
 
-    def test_imports_feed_consolidation(self):
+    def test_agent_memories_and_instruction_files_are_shown_not_recorded(self):
+        import app
         mdir = self.src / "-w-proj" / "memory"
         mdir.mkdir(parents=True)
         (mdir / "lang.md").write_text("---\ndescription: 语言\n---\n用户说以后都用中文回复\n")
-        store.update_config({"sources": {"cm": {"kind": "claude-memory", "enabled": True, "path": str(self.src)}}})
+        repo = self.src / "repo"
+        (repo / ".git").mkdir(parents=True)
+        (repo / "AGENTS.md").write_text("Python 一律用 uv")
+        (self.src / "global.md").write_text("回复用中文")
+        store.update_config({"instruction_files": [str(self.src / "global.md"), str(self.src / "missing.md")],
+                             "sources": {"claude": {"kind": "claude", "enabled": True, "path": str(self.src)},
+                                         "cm": {"kind": "claude-memory", "enabled": True, "path": str(self.src)}}})
         store.scan()
-        r = pipeline.run_pipeline()
-        self.assertEqual(r["ops"]["add"], 1)
         c = store.conn()
-        self.assertEqual(c.execute("SELECT origin FROM memories").fetchone()[0], "inferred")  # import evidence alone
-        self.assertEqual(c.execute("SELECT source_kind FROM evidence").fetchone()[0], "import")
-        self.assertEqual(len(pipeline.pending_inputs(c)), 0)
+        self.assertEqual(pipeline.pending_inputs(c), [])
+        with patch.object(pipeline, "run_agent", side_effect=AssertionError("agent memories are not consolidated")):
+            self.assertTrue(pipeline.run_pipeline()["skipped"])
+
+        self.write_session("s1", {**msg("user", "以后都用中文回复"), "cwd": str(repo)}, {**msg("user", "好"), "cwd": str(repo)})
+        store.scan()
+        self.assertTrue(pipeline.run_pipeline()["ok"])
+        prompt = [p for p in self.prompts() if "维护一个 agent" in p][-1]
+        self.assertIn("回复用中文", prompt)
+        self.assertIn("Python 一律用 uv", prompt)
+        self.assertNotIn("用户说以后都用中文回复", prompt)
+        shown = app.agent_memory(c)
+        self.assertEqual([x["title"] for x in shown["imports"]], ["语言"])
+        self.assertEqual([(d["scope"], Path(d["path"]).name) for d in shown["instructions"]], [("global", "global.md"), ("repo", "AGENTS.md")])
         c.close()
 
     def test_auto_mode_waits_for_enough_inputs(self):

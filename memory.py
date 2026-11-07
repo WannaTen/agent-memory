@@ -195,12 +195,12 @@ def modify(c, target, op, change: dict, evidence, origin, actor, batch_id) -> st
     """Apply revise / supersede / retire to a live memory; returns the id that now carries the fact."""
     observed = latest(*(e["observed_at"] for e in evidence))
     if op == "revise":
-        update_memory(c, target["id"], actor, "revise", batch_id, title=change.get("title") or target["title"],
+        update_memory(c, target["id"], actor, "revise", batch_id, kind=change.get("kind") or target["kind"], title=change.get("title") or target["title"],
                       content=change["content"], status="active", last_confirmed_at=latest(target["last_confirmed_at"], observed),
                       origin="explicit" if "explicit" in (origin, target["origin"]) else "inferred")
         mid = target["id"]
     elif op == "supersede":
-        mid = create_memory(c, actor, "supersede", batch_id, kind=target["kind"], scope=target["scope"],
+        mid = create_memory(c, actor, "supersede", batch_id, kind=change.get("kind") or target["kind"], scope=target["scope"],
                             title=change.get("title") or target["title"], content=change["content"], origin=origin,
                             supersedes=target["id"], last_confirmed_at=observed)
         update_memory(c, target["id"], actor, "supersede", batch_id, status="superseded", superseded_by=mid)
@@ -241,11 +241,13 @@ def apply_one(c, cfg, op, inputs, mem_aliases, batch_id, stats):
         raise Rejected(f"{name} 没有引用有效输入作为证据")
     origin = decide_origin(op.get("origin"), evidence)
     change = {"title": clean(op.get("title"), 120), "content": clean(op.get("content")), "reason": clean(op.get("reason"), 300)}
+    if op.get("kind") in cfg["memory_policies"]:
+        change["kind"] = op["kind"]
 
     if name == "add":
         if not change["content"]:
             raise Rejected("add 缺少内容")
-        kind = op.get("kind") if op.get("kind") in cfg["memory_policies"] else "default"
+        kind = change.pop("kind", "default")
         scope = decide_scope(op.get("scope"), evidence)
         change["title"] = change["title"] or clip(change["content"], 60)
         target = None
@@ -424,7 +426,7 @@ def delete_session(c, sid) -> dict:
 
 # ---- reading -------------------------------------------------------------------------------
 
-def list_memories(c, cfg, status="active", q="", scope="", limit=500) -> list[dict]:
+def list_memories(c, cfg, status="active", q="", scope="", limit=500, kind="") -> list[dict]:
     sql, args = "SELECT * FROM memories WHERE 1=1", []
     if status == "archived":
         sql += f" AND status IN ({','.join('?' * len(ARCHIVED))})"
@@ -435,6 +437,9 @@ def list_memories(c, cfg, status="active", q="", scope="", limit=500) -> list[di
     if scope:
         sql += " AND scope=?"
         args.append(scope)
+    if kind:
+        sql += " AND kind=?"
+        args.append(kind)
     if q:
         sql += " AND (title LIKE ? OR content LIKE ?)"
         args += [f"%{q}%"] * 2

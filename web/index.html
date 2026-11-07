@@ -110,6 +110,9 @@ h1{margin:0;font-size:28px;line-height:36px;font-weight:500;letter-spacing:-.01e
 .rowmeta{margin-top:4px;color:var(--muted);font-size:12px;line-height:16px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .rowbody{margin-top:4px;color:var(--text-2);font-size:13px;line-height:20px;white-space:pre-wrap;overflow-wrap:anywhere}
 .clamp{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.expandable{cursor:pointer}.expandable:hover{background:var(--hover)}
+.row.gone .rowtitle{color:var(--muted)}
+.mono{font-family:var(--mono);font-size:13px}
 .rowactions{display:flex;align-items:center;gap:4px;flex-shrink:0}
 .empty{padding:32px 20px;text-align:center;color:var(--muted);font-size:13px}
 .badge{display:inline-flex;align-items:center;height:20px;padding:0 6px;border-radius:4px;background:var(--raised);color:var(--text-2);font:12px/1 var(--mono);white-space:nowrap}
@@ -211,7 +214,7 @@ input.edit{height:36px;padding:0 12px}
   .progress-steps{grid-template-columns:minmax(0,1fr)}
 }
 </style></head>
-<body><div class="app"><aside class="side"><div class="brand"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h2"/><path d="M16 3h2a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1h-2"/></svg><span>Memory Hub</span></div><nav class="nav"><button class="active" data-page="overview"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect width="7" height="9" x="3" y="3" rx="1"/><rect width="7" height="5" x="14" y="3" rx="1"/><rect width="7" height="9" x="14" y="12" rx="1"/><rect width="7" height="5" x="3" y="16" rx="1"/></svg><span data-i18n="Overview">Overview</span></button><button data-page="sessions"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 9a2 2 0 0 1-2 2H6l-4 4V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2z"/><path d="M18 9h2a2 2 0 0 1 2 2v11l-4-4h-6a2 2 0 0 1-2-2v-1"/></svg><span data-i18n="Sessions">Sessions</span></button><button data-page="memory"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 2v8l3-3 3 3V2"/><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H19a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H6.5a1 1 0 0 1 0-5H20"/></svg><span data-i18n="Memory">Memory</span></button><button data-page="sources"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5V19A9 3 0 0 0 21 19V5"/><path d="M3 12A9 3 0 0 0 21 12"/></svg><span data-i18n="Sources">Sources</span></button><button data-page="settings"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7h-9"/><path d="M14 17H5"/><circle cx="17" cy="17" r="3"/><circle cx="7" cy="7" r="3"/></svg><span data-i18n="Settings">Settings</span></button></nav><div class="sidefoot" data-i18n="local · read only intake">local · read only intake</div></aside><main class="main"><header class="top"><div class="status"><span class="dot"></span><span id="jobState" data-i18n="Watching">Watching</span><span id="lastSync"></span></div><div class="actions"><label class="language-control"><span>EN</span><input id="languageToggle" type="checkbox" role="switch" aria-label="切换中文 / Switch to English"><span class="language-track" aria-hidden="true"></span><span>中文</span></label><button class="btn" id="refresh" data-i18n="Run now">Run now</button><button class="btn primary" id="runMemory" data-i18n="Update memory">Update memory</button></div></header>
+<body><div class="app"><aside class="side"><div class="brand"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h2"/><path d="M16 3h2a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1h-2"/></svg><span>Memory Hub</span></div><nav class="nav"><button class="active" data-page="overview"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect width="7" height="9" x="3" y="3" rx="1"/><rect width="7" height="5" x="14" y="3" rx="1"/><rect width="7" height="9" x="14" y="12" rx="1"/><rect width="7" height="5" x="3" y="16" rx="1"/></svg><span data-i18n="Overview">Overview</span></button><button data-page="sessions"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 9a2 2 0 0 1-2 2H6l-4 4V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2z"/><path d="M18 9h2a2 2 0 0 1 2 2v11l-4-4h-6a2 2 0 0 1-2-2v-1"/></svg><span data-i18n="Sessions">Sessions</span></button><button data-page="memory"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 2v8l3-3 3 3V2"/><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H19a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H6.5a1 1 0 0 1 0-5H20"/></svg><span data-i18n="Memory">Memory</span></button><button data-page="agentmem"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m16 6 4 14"/><path d="M12 6v14"/><path d="M8 8v12"/><path d="M4 4v16"/></svg><span data-i18n="Agent memory">Agent memory</span></button><button data-page="sources"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5V19A9 3 0 0 0 21 19V5"/><path d="M3 12A9 3 0 0 0 21 12"/></svg><span data-i18n="Sources">Sources</span></button><button data-page="settings"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7h-9"/><path d="M14 17H5"/><circle cx="17" cy="17" r="3"/><circle cx="7" cy="7" r="3"/></svg><span data-i18n="Settings">Settings</span></button></nav><div class="sidefoot" data-i18n="local · read only intake">local · read only intake</div></aside><main class="main"><header class="top"><div class="status"><span class="dot"></span><span id="jobState" data-i18n="Watching">Watching</span><span id="lastSync"></span></div><div class="actions"><label class="language-control"><span>EN</span><input id="languageToggle" type="checkbox" role="switch" aria-label="切换中文 / Switch to English"><span class="language-track" aria-hidden="true"></span><span>中文</span></label><button class="btn" id="refresh" data-i18n="Run now">Run now</button><button class="btn primary" id="runMemory" data-i18n="Update memory">Update memory</button></div></header>
 
 <section id="overview" class="page active"><h1 data-i18n="Work memory">Work memory</h1><p class="lede" data-i18n="OVERVIEW_LEDE">Sessions from your coding agents, trimmed and digested into long-term memory you can review, each item with its evidence</p>
 <section class="flow" aria-labelledby="flowTitle"><h2 class="visually-hidden" id="flowTitle" data-i18n="From sessions to memory">From sessions to memory</h2><div class="flow-stages"><div class="stage"><div class="label" data-i18n="Sessions">Sessions</div><div class="figure" id="sessionCount">0</div><div class="note" id="sessionNote"></div></div><div class="arrow"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></div><div class="stage"><div class="label" data-i18n="Trimmed events">Trimmed events</div><div class="figure" id="eventCount">0</div><div class="note" id="eventNote"></div></div><div class="arrow"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></div><div class="stage"><div class="label" data-i18n="Digests">Digests</div><div class="figure" id="digestCount">0</div><div class="note" id="digestNote"></div></div><div class="arrow"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></div><div class="stage key"><div class="label" data-i18n="Active memories">Active memories</div><div class="figure" id="memoryCount">0</div><div class="note" id="memoryNote"></div></div></div>
@@ -224,9 +227,13 @@ input.edit{height:36px;padding:0 12px}
 <div class="section" id="sessionDetail" style="margin-bottom:16px" hidden><div class="sectionhead"><h2 id="detailTitle"></h2><div class="rowactions"><button class="btn danger" id="deleteSession" data-i18n="Delete session">Delete session</button><button class="btn" id="closeDetail" data-i18n="Close">Close</button></div></div><div id="detailDigests"></div><div class="list" id="detailEvents"></div></div>
 <div class="section table-wrap"><table class="table"><colgroup><col class="c-src"><col><col class="c-proj"><col class="c-num"><col class="c-done"><col class="c-time"></colgroup><thead><tr><th data-i18n="Source">Source</th><th data-i18n="Session">Session</th><th data-i18n="Project">Project</th><th class="num" data-i18n="Events">Events</th><th data-i18n="Digested">Digested</th><th data-i18n="Updated">Updated</th></tr></thead><tbody id="sessionTable"></tbody></table></div></section>
 
-<section id="memory" class="page"><h1 data-i18n="Memory">Memory</h1><div class="toolbar"><input class="search" id="memorySearch" placeholder="Search memory" data-i18n-placeholder="Search memory"><select class="search" id="memoryStatus"><option value="active" data-i18n="Active">Active</option><option value="stale" data-i18n="Stale">Stale</option><option value="review" data-i18n="Needs review">Needs review</option><option value="archived" data-i18n="Archived">Archived</option><option value="all" data-i18n="All">All</option></select><a class="btn" href="/api/memories/export" target="_blank" data-i18n="Export Markdown">Export Markdown</a><span class="sub" id="memoryTotal"></span></div>
+<section id="memory" class="page"><h1 data-i18n="Memory">Memory</h1><div class="toolbar"><input class="search" id="memorySearch" placeholder="Search memory" data-i18n-placeholder="Search memory"><select class="search" id="memoryStatus"><option value="active" data-i18n="Active">Active</option><option value="stale" data-i18n="Stale">Stale</option><option value="review" data-i18n="Needs review">Needs review</option><option value="archived" data-i18n="Archived">Archived</option><option value="all" data-i18n="All">All</option></select><select class="search" id="memoryKind"></select><a class="btn" href="/api/memories/export" target="_blank" data-i18n="Export Markdown">Export Markdown</a><span class="sub" id="memoryTotal"></span></div>
 <div class="section" id="proposalBox" style="margin-bottom:16px" hidden><div class="sectionhead"><h2 data-i18n="Proposed changes">Proposed changes</h2><span class="sub" data-i18n="The model may not change pinned, edited or explicitly stated memories on its own">The model may not change pinned, edited or explicitly stated memories on its own</span></div><div class="list" id="proposalList"></div></div>
 <div class="section"><div class="list" id="memoryList"></div></div></section>
+
+<section id="agentmem" class="page"><h1 data-i18n="Agent memory">Agent memory</h1><p class="lede" data-i18n="AGENTMEM_LEDE">What Claude Code and Codex keep for themselves, and the instruction files they read. Shown for reference; none of it is recorded again here</p>
+<div class="section stack-lg"><div class="sectionhead"><h2 data-i18n="Their own memories">Their own memories</h2><span class="sub" id="importTotal"></span></div><div class="list" id="importList"></div></div>
+<div class="section stack"><div class="sectionhead"><h2 data-i18n="Instruction files">Instruction files</h2><span class="sub" data-i18n="Set the global ones in config.json · instruction_files">Set the global ones in config.json · instruction_files</span></div><div class="list" id="instructionList"></div></div></section>
 
 <section id="sources" class="page"><h1 data-i18n="Sources">Sources</h1><p class="lede" data-i18n="SOURCES_LEDE">Each source is an adapter: session logs, another agent's own memory, or a command</p><div class="section stack-lg" id="sourceList"></div><button class="btn stack" id="addSource"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg><span data-i18n="Add source">Add source</span></button>
 <div class="section stack panel" id="sourceEditor" hidden><form class="form" id="sourceForm">
@@ -320,6 +327,14 @@ const translations = {
   "Overview": "概览",
   "Sessions": "会话",
   "Memory": "记忆",
+  "Agent memory": "Agent 自带记忆",
+  "AGENTMEM_LEDE": "Claude Code、Codex 自己记下的记忆，以及它们会读的说明文件。这里只做展示，内容不会再记进本系统的记忆",
+  "Their own memories": "它们自己的记忆",
+  "Instruction files": "说明文件",
+  "Set the global ones in config.json · instruction_files": "全局说明文件在 config.json 的 instruction_files 里配置",
+  "All kinds": "全部类型",
+  "No agent memories found in the enabled sources": "已开启的来源里没有找到 agent 自带的记忆",
+  "No instruction files found": "没有找到说明文件",
   "Sources": "来源",
   "Settings": "设置",
   "local · read only intake": "本地运行 · 只读采集",
@@ -461,8 +476,11 @@ const num = v => Number(v || 0).toLocaleString('en-US');
 const scopeLabel = scope => scope === 'global' ? tr('global', '全局') : String(scope || '').replace(/^project:/, '');
 const MAP_FIELDS = ['session', 'ts', 'role', 'content', 'cwd', 'title', 'records'];
 const MAP_KINDS = ['jsonl', 'json', 'command'];
+const KIND_LABELS = {user: ['About you', '关于你'], environment: ['Environment', '环境'], works: ['Works', '项目'], history: ['History', '经历'],
+  practice: ['Practice', '做法'], agent: ['Agents', 'Agent'], default: ['Unsorted', '未分类']};
+const kindLabel = k => KIND_LABELS[k] ? tr(...KIND_LABELS[k]) : k;
 const STATUS_BADGE = {stale: 'amber', review: 'red', archived: '', superseded: '', merged: '', retired: ''};
-let state = {status: null, sessions: [], memories: [], proposals: [], memoryStatus: 'active', settingsDirty: false, editing: null, openSession: null, wasRunning: false};
+let state = {status: null, sessions: [], memories: [], proposals: [], agentMemory: null, page: 'overview', memoryStatus: 'active', memoryKind: '', settingsDirty: false, editing: null, openSession: null, wasRunning: false};
 
 function api(path, body) {
   const opts = body === undefined ? {} : {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)};
@@ -482,8 +500,23 @@ function toast(msg, sticky) {
   if (!sticky) toastTimer = setTimeout(() => n.classList.remove('show'), 5000);
 }
 function go(page) {
+  state.page = page;
   $$('.nav button').forEach(b => b.classList.toggle('active', b.dataset.page === page));
   $$('.page').forEach(p => p.classList.toggle('active', p.id === page));
+  if (page === 'agentmem') loadAgentMemory();
+}
+async function loadAgentMemory() {
+  state.agentMemory = await api('/api/agent-memory');
+  renderAgentMemory();
+}
+function renderAgentMemory() {
+  const d = state.agentMemory; if (!d) return;
+  const live = d.imports.filter(x => !x.removed_at);
+  $('#importTotal').textContent = tr(`${live.length} items`, `${live.length} 条`) + (live.length < d.imports.length ? tr(` · ${d.imports.length - live.length} removed upstream`, ` · 上游已删除 ${d.imports.length - live.length} 条`) : '');
+  $('#importList').innerHTML = d.imports.map(x => `<div class="row expandable${x.removed_at ? ' gone' : ''}" title="${esc(x.path)}"><div class="rowmain"><div class="rowtitle">${esc(x.title)}</div><div class="rowmeta">${esc([x.source, x.project || tr('global', '全局'), tr(`updated ${ago(x.updated_at)}`, `修改于${ago(x.updated_at)}`)].concat(x.removed_at ? [tr('removed upstream', '上游已删除')] : []).join(' · '))}</div><div class="rowbody clamp">${esc(x.body)}</div></div></div>`).join('')
+    || `<div class="empty">${t("No agent memories found in the enabled sources")}</div>`;
+  $('#instructionList').innerHTML = d.instructions.map(x => `<div class="row expandable"><div class="rowmain"><div class="rowtitle mono">${esc(x.path)}</div><div class="rowmeta">${esc([x.scope === 'global' ? tr('global', '全局') : x.scope, tr(`${num(x.size)} bytes`, `${num(x.size)} 字节`), tr(`updated ${ago(x.updated_at)}`, `修改于${ago(x.updated_at)}`)].join(' · '))}</div><div class="rowbody clamp">${esc(x.text)}</div></div></div>`).join('')
+    || `<div class="empty">${t("No instruction files found")}</div>`;
 }
 function jobSummary(r) {
   if (!r) return '';
@@ -494,8 +527,9 @@ function jobSummary(r) {
 async function load() {
   const q = encodeURIComponent($('#sessionSearch').value.trim()), mq = encodeURIComponent($('#memorySearch').value.trim());
   const [status, sessions, memories, proposals] = await Promise.all([api('/api/status'), api('/api/sessions?q=' + q),
-    api(`/api/memories?status=${state.memoryStatus}&q=${mq}`), api('/api/proposals')]);
+    api(`/api/memories?status=${state.memoryStatus}&kind=${encodeURIComponent(state.memoryKind)}&q=${mq}`), api('/api/proposals')]);
   Object.assign(state, {status, sessions, memories, proposals});
+  if (state.page === 'agentmem') loadAgentMemory();
   render();
   if (!state.settingsDirty) fillSettings();
   const job = status.job;
@@ -507,7 +541,7 @@ function memoryRow(x, full) {
   // [n] is the number of sources behind a memory, like a citation count
   const cite = `<span class="cite" title="${esc(tr(`${x.sources} sources`, `${x.sources} 个来源`))}">[${x.sources}]</span>`;
   const meta = [scopeLabel(x.scope)];
-  if (x.kind !== 'default') meta.push(x.kind);
+  if (x.kind !== 'default') meta.push(kindLabel(x.kind));
   if (x.origin === 'explicit') meta.push(t("explicit"));
   meta.push(`${Math.round(x.score * 100)}%`, tr(`confirmed ${ago(x.last_confirmed_at)}`, `确认于${ago(x.last_confirmed_at)}`));
   if (!full) return `<div class="row"><div class="rowmain"><div class="rowtitle">${esc(x.title)}${cite}</div><div class="rowmeta">${esc(meta.join(' · '))}</div></div></div>`;
@@ -573,6 +607,11 @@ function render() {
   $('#jobError').textContent = !job.finished_at || job.running ? '' : job.error ? tr(`Last run failed ${ago(job.finished_at)}`, `上次运行失败 · ${ago(job.finished_at)}`)
     : tr(`Last run ${ago(job.finished_at)} · ${duration(job.started_at, job.finished_at)} · `, `上次运行 ${ago(job.finished_at)} · 耗时 ${duration(job.started_at, job.finished_at)} · `) + jobSummary(job.result);
   $('#lastSync').textContent = latest ? '· ' + ago(latest) : '';
+  const kinds = [...Object.keys(c.memory_policies).filter(k => k !== 'default'), 'default'], kindKey = language + kinds.join();
+  if ($('#memoryKind').dataset.key !== kindKey) {  // rebuilt only when it changes, so an open menu survives polling
+    $('#memoryKind').dataset.key = kindKey;
+    $('#memoryKind').innerHTML = `<option value="">${esc(t("All kinds"))}</option>` + kinds.map(k => `<option value="${esc(k)}"${k === state.memoryKind ? ' selected' : ''}>${esc(kindLabel(k))}</option>`).join('');
+  }
   $('#sourcePills').innerHTML = Object.entries(c.sources).map(([k, v]) => `<span class="src ${v.enabled ? 'on' : ''}" title="${esc(v.enabled ? tr('on', '开启') : tr('off', '关闭'))}">${esc(k)}</span>`).join('');
 
   $('#digestList').innerHTML = digests.map(d => `<div class="row"><div class="rowmain"><div class="rowtitle">${esc(d.title || d.session_id)}</div><div class="rowmeta">${esc(d.project || '—')} · ${ago(d.ts_end)}</div><div class="rowbody clamp">${esc(d.body)}</div></div></div>`).join('') || `<div class="empty">${t("Digests appear once sessions go idle and memory is updated")}</div>`;
@@ -730,6 +769,8 @@ $('#deleteSession').onclick = async () => {
 };
 
 $('#memoryStatus').onchange = e => { state.memoryStatus = e.target.value; load(); };
+$('#memoryKind').onchange = e => { state.memoryKind = e.target.value; load(); };
+for (const id of ['#importList', '#instructionList']) $(id).onclick = e => { const r = e.target.closest('.expandable'); if (r && !getSelection().toString()) r.querySelector('.rowbody').classList.toggle('clamp'); };
 $('#memoryList').onclick = async e => {
   const b = e.target.closest('[data-act]'); if (!b) return;
   const row = b.closest('.mrow'), id = row.dataset.id, act = b.dataset.act;
@@ -829,6 +870,7 @@ $('#languageToggle').onchange = e => {
   try { localStorage.setItem('memory-hub-language', language); } catch {}
   applyLanguage();
   if (state.status) render();
+  renderAgentMemory();
   if (state.openSession) openSession(state.openSession);
 };
 applyLanguage();

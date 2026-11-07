@@ -23,7 +23,7 @@
 | `devin` | SQLite `sessions` + `message_nodes` | 只读打开（尚未用真实数据验证） |
 | `jsonl` / `json` | 任意文件 | 用 `map` 做字段映射 |
 | `command` | 命令输出 | JSON / JSONL 记录用 `map` 映射；非 JSON 输出整段作为一个事件，内容变化时新增 |
-| `claude-memory` | `~/.claude/projects/*/memory/*.md` | 其他 agent 的记忆，作为合并的输入（不是会话） |
+| `claude-memory` | `~/.claude/projects/*/memory/*.md` | 其他 agent 自己的记忆，只在 UI 展示，不进入合并 |
 | `codex-memory` | `~/.codex/memories/MEMORY.md` | 同上，按标题切分（尚未用真实数据验证） |
 
 ```json

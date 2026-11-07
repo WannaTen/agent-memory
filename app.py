@@ -14,7 +14,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import memory as mem
 import pipeline
-from store import ROOT, config, conn, scan, update_config
+from store import ROOT, config, conn, instruction_docs, scan, update_config
 
 WEB = ROOT / "web" / "index.html"
 
@@ -49,6 +49,14 @@ def with_conn(fn, commit=False):
         return out
     finally:
         c.close()
+
+
+def agent_memory(c):
+    """What the agents keep for themselves: their own memory files and the instruction files they read.
+    Shown for reference; neither feeds consolidation."""
+    imports = [dict(r) for r in c.execute("""SELECT id, source, path, project, title, body, updated_at, removed_at FROM imports
+                                              ORDER BY removed_at IS NOT NULL, source, project, updated_at DESC""")]
+    return {"imports": imports, "instructions": instruction_docs(c, config())}
 
 
 def status(c):
@@ -139,11 +147,12 @@ class Handler(BaseHTTPRequestHandler):
             "/api/sessions": lambda: with_conn(lambda c: sessions(c, q.get("q", "").strip(), min(500, int(q.get("limit") or 100)))),
             "/api/session": lambda: with_conn(lambda c: session_detail(c, q.get("id", ""))),
             "/api/memories": lambda: with_conn(lambda c: mem.list_memories(c, config(), q.get("status", "active"), q.get("q", "").strip(),
-                                                                           q.get("scope", "").strip())),
+                                                                           q.get("scope", "").strip(), kind=q.get("kind", "").strip())),
             "/api/memory": lambda: with_conn(lambda c: mem.memory_detail(c, config(), q.get("id", ""))),
             "/api/proposals": lambda: with_conn(proposals),
             "/api/rollups": lambda: with_conn(lambda c: [dict(r) for r in c.execute("SELECT * FROM rollups ORDER BY period_start DESC LIMIT 100")]),
             "/api/config": lambda: config(),
+            "/api/agent-memory": lambda: with_conn(agent_memory),
         }
         if url.path == "/":
             return self.reply(WEB.read_bytes(), ctype="text/html")

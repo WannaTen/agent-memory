@@ -28,6 +28,19 @@ IMPORT_KINDS = ("claude-memory", "codex-memory")
 KINDS = FILE_KINDS + ("json", "devin", "command") + IMPORT_KINDS
 
 POLICY_DEFAULT = {"singleton": False, "stale_after_days": 30, "half_life_days": 90, "archive_after_days": 60, "max_per_scope": 200}
+# Built-in kinds of memory, see docs/memory-design.md. A preference that is followed is rarely said
+# again, so kinds that stay true without being repeated go stale slowly.
+KIND_POLICIES = {
+    "user": {"stale_after_days": 365, "half_life_days": 365, "archive_after_days": 180},
+    "environment": {"stale_after_days": 90, "half_life_days": 180, "archive_after_days": 90},
+    "works": {"stale_after_days": 90, "half_life_days": 180, "archive_after_days": 90},
+    "history": {"stale_after_days": 365, "half_life_days": 365, "archive_after_days": 180},
+    "practice": {"stale_after_days": 120, "half_life_days": 180, "archive_after_days": 90},
+    "agent": {"stale_after_days": 90, "half_life_days": 180, "archive_after_days": 90},
+}
+# Instruction files agents already read; what they say is not recorded again.
+INSTRUCTION_FILES = ["~/.claude/CLAUDE.md", "~/.codex/AGENTS.md", "/etc/claude-code/CLAUDE.md"]
+PROJECT_INSTRUCTION_FILES = ("CLAUDE.md", "CLAUDE.local.md", "AGENTS.md")
 
 # Thresholds of the memory pipeline; see docs/memory-design.md.
 PIPELINE_DEFAULT = {
@@ -57,7 +70,8 @@ DEFAULT = {
     "summarize_since_days": 14,
     "trim": dict(TRIM_DEFAULT),
     "pipeline": dict(PIPELINE_DEFAULT),
-    "memory_policies": {"default": dict(POLICY_DEFAULT)},
+    "memory_policies": {"default": dict(POLICY_DEFAULT), **{k: {**POLICY_DEFAULT, **v} for k, v in KIND_POLICIES.items()}},
+    "instruction_files": list(INSTRUCTION_FILES),
     "sources": {
         "codex": {"kind": "codex", "enabled": True, "path": "~/.codex/sessions"},
         "claude": {"kind": "claude", "enabled": True, "path": "~/.claude/projects"},
@@ -140,6 +154,10 @@ def normalize(raw: dict) -> dict:
     policies = raw.get("memory_policies") if isinstance(raw.get("memory_policies"), dict) else {}
     cfg["memory_policies"] = {str(k): _ints(v, POLICY_DEFAULT, 1) for k, v in policies.items() if str(k).strip()}
     cfg["memory_policies"].setdefault("default", dict(POLICY_DEFAULT))
+    for k, v in KIND_POLICIES.items():  # built-in kinds always exist; their values can be changed
+        cfg["memory_policies"].setdefault(k, {**POLICY_DEFAULT, **v})
+    files = raw.get("instruction_files")
+    cfg["instruction_files"] = [str(f) for f in files if str(f).strip()] if isinstance(files, list) else list(INSTRUCTION_FILES)
     # Once a config file exists it owns the source list, so default sources can be removed.
     if isinstance(raw.get("sources"), dict):
         cfg["sources"] = {k: v for k, v in raw["sources"].items() if isinstance(v, dict)}
@@ -225,30 +243,65 @@ def drop_session(c, key):
 GENERIC_DIRS = {"doc", "docs", "src", "lib", "app", "apps", "packages", "pkg", "internal", "cmd", "bin", "test", "tests",
                 "scripts", "web", "frontend", "backend", "server", "client", "examples"}
 TAG = re.compile(r"</?[A-Za-z][\w:-]*(?:\s[^<>]*)?>")
-_project_cache: dict[str, str] = {}  # cleared on every scan, so a repository created later is picked up
+_project_cache: dict[str, Path] = {}  # cleared on every scan, so a repository created later is picked up
 
 
-def project_name(cwd: str) -> str:
-    """The project a session ran in: its git repository, else its directory, skipping generic names like docs or src."""
+def project_root(cwd: str) -> Path:
+    """The folder a directory belongs to as a project: its git repository, else itself, skipping generic names like docs or src."""
     if cwd in _project_cache:
         return _project_cache[cwd]
     path = Path(cwd)
-    name = ""
+    root = None
     for d in (path, *path.parents):
         if d == d.parent:
             break
         try:
             if (d / ".git").exists():
-                name = d.name
+                root = d
                 break
         except OSError:
             break
-    if not name:
-        while path.name.lower() in GENERIC_DIRS and path.parent != path:
-            path = path.parent
-        name = path.name or str(cwd)
-    _project_cache[cwd] = name
-    return name
+    if root is None:
+        root = path
+        while root.name.lower() in GENERIC_DIRS and root.parent != root:
+            root = root.parent
+    _project_cache[cwd] = root
+    return root
+
+
+def project_name(cwd: str) -> str:
+    return project_root(cwd).name or str(cwd)
+
+
+def instruction_docs(c, cfg, projects=None, limit=None) -> list[dict]:
+    """Instruction files agents read on their own: the configured global ones, then CLAUDE.md /
+    AGENTS.md at the root of each project (all known projects when projects is None)."""
+    found = [("global", Path(f).expanduser()) for f in cfg["instruction_files"]]
+    cwds = {r[0] for r in c.execute("SELECT DISTINCT cwd FROM events WHERE COALESCE(cwd, '') != '' UNION SELECT cwd FROM sessions WHERE COALESCE(cwd, '') != ''")}
+    roots = {}
+    for cwd in cwds:
+        root = project_root(cwd)
+        if projects is None or root.name in projects:
+            roots.setdefault(root, root.name)
+    for root, name in sorted(roots.items(), key=lambda kv: (kv[1], str(kv[0]))):
+        found += [(name, root / f) for f in PROJECT_INSTRUCTION_FILES]
+    docs, seen = [], set()
+    for scope, path in found:
+        try:
+            real = path.resolve()
+            if real in seen or not path.is_file():
+                continue
+            seen.add(real)
+            st = path.stat()
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        if (same := hashlib.sha1(text.encode()).hexdigest()) in seen:
+            continue  # the same text under another name, e.g. CLAUDE.md copied to AGENTS.md
+        seen.add(same)
+        docs.append({"scope": scope, "path": str(path), "size": st.st_size, "updated_at": norm_ts(st.st_mtime),
+                     "text": redact(text if limit is None else clip(text, limit))})
+    return docs
 
 
 def title_from(body: str) -> str:

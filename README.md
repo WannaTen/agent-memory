@@ -51,10 +51,10 @@ codex exec --skip-git-repo-check --ephemeral --sandbox read-only --color never -
    - 工具调用只保留一行摘要（如 `Bash: npm test`），失败的工具结果保留简短错误。
    - 长消息截断，密钥类内容脱敏。
 
-   JSONL 按字节偏移增量读取。Claude Code 和 Codex 自己的记忆目录也会作为一类来源导入。
+   JSONL 按字节偏移增量读取。Claude Code 和 Codex 自己的记忆目录也会读取，只在“Agent 自带记忆”页展示，不写进这里的记忆。
 2. **记忆流水线**（规则见 [docs/memory-design.md](docs/memory-design.md)）：
    - 会话空闲后写摘要。
-   - 每天（或攒够输入后）把摘要和导入的记忆合并进长期记忆：模型只提议 add / confirm / revise / supersede / retire 操作，由程序校验证据后执行，并保留版本历史。
+   - 每天（或攒够输入后）把摘要合并进长期记忆，分为关于你、环境、项目、经历、做法、agent 六类；隐私和说明文件里已写过的内容不记。模型只提议 add / confirm / revise / supersede / retire 操作，由程序校验证据后执行，并保留版本历史。
    - 每周整理重复条目。
    - 按周、按月汇总摘要。
    - 过期、归档、清除按策略表自动进行。
