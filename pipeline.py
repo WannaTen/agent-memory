@@ -19,6 +19,7 @@ from store import config, conn, instruction_docs, project_name, projects_touched
 
 TOOL_RUN_CHARS = 300
 PREVIOUS_DIGEST_CHARS = 1500
+BATCH_OUTPUT_CHARS = 100000
 INSTRUCTION_FILE_CHARS = 6000
 INSTRUCTION_CONTEXT_CHARS = 20000
 MEMORY_CONTEXT_CHARS = 30000
@@ -194,6 +195,13 @@ def start_batch(c, kind, trigger) -> int:
     return bid
 
 
+def ask(c, bid, command, prompt, timeout) -> dict:
+    """Run the agent and keep its parsed answer on the batch, so a run can be checked afterwards."""
+    result = run_agent(command, prompt, timeout)
+    c.execute("UPDATE batches SET output=? WHERE id=?", (clip(json.dumps(result, ensure_ascii=False), BATCH_OUTPUT_CHARS), bid))
+    return result
+
+
 def finish_batch(c, bid, status, stats=None, error=None):
     c.execute("UPDATE batches SET finished_at=?, status=?, stats=?, error=? WHERE id=?",
               (now_iso(), status, json.dumps(stats or {}, ensure_ascii=False), error, bid))
@@ -308,7 +316,7 @@ def digest_step(cfg, trigger) -> dict | None:
             return None
 
         def work(bid):
-            result = run_agent(cfg["digest_agent_command"] or cfg["memory_agent_command"], stage_prompt(cfg, "digest", DIGEST_PROMPT) + "\n" + "\n\n".join(blocks),
+            result = ask(c, bid, cfg["digest_agent_command"] or cfg["memory_agent_command"], stage_prompt(cfg, "digest", DIGEST_PROMPT) + "\n" + "\n\n".join(blocks),
                                cfg["memory_agent_timeout_seconds"])
             answers = {str(d.get("session")): d for d in result.get("digests") or [] if isinstance(d, dict)}
             done = skipped = 0
@@ -333,6 +341,17 @@ def digest_step(cfg, trigger) -> dict | None:
         return in_batch(c, "digest", trigger, work)
     finally:
         c.close()
+
+
+def redigest(c, cfg) -> dict:
+    """Drop the digests of sessions within summarize_since_days so they are written again under the
+    current prompt. Memories keep their evidence, which points at session lines, not at digests."""
+    ids = [r[0] for r in c.execute("SELECT id FROM sessions WHERE COALESCE(updated_at, '') >= ?", (since_cutoff(cfg),))]
+    marks = ",".join("?" * len(ids))
+    dropped = c.execute(f"DELETE FROM digests WHERE session_id IN ({marks})", ids).rowcount if ids else 0
+    if ids:
+        c.execute(f"UPDATE sessions SET digested_seq=-1 WHERE id IN ({marks})", ids)
+    return {"sessions": len(ids), "digests": dropped}
 
 
 # ---- 2. consolidation ------------------------------------------------------------------
@@ -403,7 +422,7 @@ def consolidate_step(cfg, trigger) -> dict | None:
         picked, blocks, inputs, room = [], [], {}, cfg["pipeline"]["consolidate_context_chars"]
         for it in items:
             block_len = len(it["header"]) + len(it["text"]) + 10
-            if picked and block_len > room:
+            if picked and (block_len > room or len(picked) >= cfg["pipeline"]["consolidate_max_inputs"]):
                 break
             alias = f"D{len(picked) + 1}"
             row = it["row"]
@@ -420,7 +439,7 @@ def consolidate_step(cfg, trigger) -> dict | None:
                   + "\n\n## 输入\n" + "\n\n".join(blocks))
 
         def work(bid):
-            result = run_agent(cfg["memory_agent_command"], prompt, cfg["memory_agent_timeout_seconds"])
+            result = ask(c, bid, cfg["memory_agent_command"], prompt, cfg["memory_agent_timeout_seconds"])
             stats = mem.apply_ops(c, cfg, result.get("ops"), inputs, mem_aliases, bid)
             now = now_iso()
             for it in picked:
@@ -529,7 +548,7 @@ def review_step(cfg, trigger) -> dict | None:
                   + "\n\n## 会话摘要\n" + ("\n\n".join(blocks) or "（无）"))
 
         def work(bid):
-            result = run_agent(cfg["memory_agent_command"], prompt, cfg["memory_agent_timeout_seconds"])
+            result = ask(c, bid, cfg["memory_agent_command"], prompt, cfg["memory_agent_timeout_seconds"])
             stats = mem.apply_review(c, cfg, result.get("ops"), inputs, aliases, bid)
             stats["reviewed"] = len(aliases)
             return stats
@@ -578,7 +597,7 @@ def compact_step(cfg, trigger) -> dict | None:
             prompt = stage_prompt(cfg, "compact", COMPACT_PROMPT.replace("{scope}", scope)) + "\n" + "\n".join(lines)
 
             def work(bid):
-                result = run_agent(cfg["memory_agent_command"], prompt, cfg["memory_agent_timeout_seconds"])
+                result = ask(c, bid, cfg["memory_agent_command"], prompt, cfg["memory_agent_timeout_seconds"])
                 r = mem.apply_merges(c, scope, result.get("merges"), aliases, bid)
                 r["demoted"] = mem.enforce_caps(c, cfg, bid)
                 return r
@@ -636,7 +655,7 @@ def rollup_step(cfg, trigger) -> dict | None:
             prompt = stage_prompt(cfg, "rollup", ROLLUP_PROMPT.replace("{project}", g["project"] or "未归属项目").replace("{period}", label)) + "\n" + text
 
             def work(bid, g=g, sessions=sessions, prompt=prompt):
-                result = run_agent(cfg["digest_agent_command"] or cfg["memory_agent_command"], prompt, cfg["memory_agent_timeout_seconds"])
+                result = ask(c, bid, cfg["digest_agent_command"] or cfg["memory_agent_command"], prompt, cfg["memory_agent_timeout_seconds"])
                 c.execute("INSERT OR REPLACE INTO rollups(period, period_start, project, body, session_ids, batch_id, created_at) VALUES(?,?,?,?,?,?,?)",
                           (g["period"], g["period_start"], g["project"], redact(clip(str(result.get("summary") or ""), 6000)),
                            json.dumps(sessions), bid, now_iso()))

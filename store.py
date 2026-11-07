@@ -50,6 +50,7 @@ PIPELINE_DEFAULT = {
     "digest_min_user_messages": 2,      # shorter sessions are skipped
     "digest_context_chars": 60000,      # per digest call; longer pending content is digested early in chunks
     "consolidate_context_chars": 80000,  # inputs per consolidation call
+    "consolidate_max_inputs": 6,        # digests per consolidation call; with more the model attends to few of them
     "consolidate_min_inputs": 5,        # auto mode: consolidate once this many inputs wait ...
     "consolidate_interval_hours": 24,   # ... or this long after the last consolidation
     "review_interval_hours": 24,        # auto mode: re-check due memories at most this often
@@ -115,7 +116,7 @@ CREATE TABLE IF NOT EXISTS proposals(id INTEGER PRIMARY KEY AUTOINCREMENT, memor
 CREATE TABLE IF NOT EXISTS rollups(id INTEGER PRIMARY KEY AUTOINCREMENT, period TEXT, period_start TEXT, project TEXT, body TEXT,
   session_ids TEXT, batch_id INTEGER, created_at TEXT, UNIQUE(period, period_start, project));
 CREATE TABLE IF NOT EXISTS batches(id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT, trigger TEXT, started_at TEXT, finished_at TEXT,
-  status TEXT, stats TEXT, error TEXT);
+  status TEXT, stats TEXT, error TEXT, output TEXT);
 CREATE INDEX IF NOT EXISTS event_session ON events(session_id, seq, sub);
 CREATE INDEX IF NOT EXISTS session_updated ON sessions(updated_at);
 CREATE INDEX IF NOT EXISTS digest_pending ON digests(consumed_at, session_id);
@@ -209,11 +210,12 @@ def conn() -> sqlite3.Connection:
     c.row_factory = sqlite3.Row
     c.execute("PRAGMA journal_mode=WAL")
     c.executescript(SCHEMA)
-    columns = {t: {r[1] for r in c.execute(f"PRAGMA table_info({t})")} for t in ("sessions", "memories", "events", "digests")}
+    columns = {t: {r[1] for r in c.execute(f"PRAGMA table_info({t})")} for t in ("sessions", "memories", "events", "digests", "batches")}
     if "digested_seq" not in columns["sessions"] or "scope" not in columns["memories"]:
         c.close()
         raise RuntimeError(f"{DB} 是旧版数据库，请删除后重新扫描")
-    for table, column in (("events", "cwd"), ("digests", "projects"), ("memories", "certainty"), ("memories", "reviewed_at")):
+    for table, column in (("events", "cwd"), ("digests", "projects"), ("memories", "certainty"), ("memories", "reviewed_at"),
+                          ("batches", "output")):
         if column not in columns[table]:
             c.execute(f"ALTER TABLE {table} ADD COLUMN {column} TEXT")
     return c

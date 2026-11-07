@@ -19,7 +19,7 @@
 |---|---|---|
 | `claude` | `~/.claude/projects/**/*.jsonl` | 跳过 sidechain、isMeta、斜杠命令回显 |
 | `codex` | `~/.codex/sessions/**/*.jsonl` | 读 `response_item`，跳过 subagent 会话和注入的 AGENTS.md |
-| `droid` | `~/.factory/sessions/**/*.jsonl` | 按 Anthropic 风格 message/content 解析（尚未用真实数据验证） |
+| `droid` | `~/.factory/sessions/**/*.jsonl` | 首行 `session_start` 带 cwd，之后按 message/content 解析；droid 1.6 真实数据验证过 |
 | `devin` | SQLite `sessions` + `message_nodes` | 只读打开（尚未用真实数据验证） |
 | `jsonl` / `json` | 任意文件 | 用 `map` 做字段映射 |
 | `command` | 命令输出 | JSON / JSONL 记录用 `map` 映射；非 JSON 输出整段作为一个事件，内容变化时新增 |

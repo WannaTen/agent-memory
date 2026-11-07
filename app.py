@@ -77,7 +77,7 @@ def status(c):
         },
         "latest": one("SELECT MAX(updated_at) FROM sessions"),
         "job": pipeline.JOB,
-        "batches": [dict(r) for r in c.execute("SELECT * FROM batches ORDER BY id DESC LIMIT 8")],
+        "batches": [dict(r) for r in c.execute("SELECT id, kind, trigger, started_at, finished_at, status, stats, error FROM batches ORDER BY id DESC LIMIT 8")],
         "digests": [dict(r) for r in c.execute("""SELECT d.id, d.session_id, d.project, d.body, d.ts_end, s.title FROM digests d
                                                   LEFT JOIN sessions s ON s.id=d.session_id ORDER BY d.id DESC LIMIT 5""")],
         "config": cfg,
@@ -175,6 +175,8 @@ class Handler(BaseHTTPRequestHandler):
         routes = {
             "/api/run": lambda: scan(),
             "/api/reindex": lambda: scan(reindex=True),
+            "/api/redigest": lambda: with_conn(lambda c: {"ok": False, "error": "记忆流水线正在运行"} if pipeline.JOB["running"]
+                                               else pipeline.redigest(c, config()), commit=True),
             "/api/config": lambda: update_config(body),
             "/api/memory/run": lambda: ({"started": False, "reason": "running"} if pipeline.JOB["running"] else
                                         {"started": pipeline.start_pipeline("manual")} if pipeline.has_pending_work() else

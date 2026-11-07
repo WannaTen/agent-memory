@@ -413,6 +413,40 @@ class PipelineTest(unittest.TestCase):
         self.assertFalse(pipeline.should_review(c, cfg, "auto"))
         c.close()
 
+    def test_redigest_drops_recent_digests_and_keeps_memories(self):
+        self.write_session("s1", msg("user", "以后都用中文回复", adapters.now_iso()), msg("user", "好", adapters.now_iso()))
+        store.scan()
+        cfg = store.config()
+        c = store.conn()
+        c.execute("UPDATE sessions SET updated_at=?", (mem.iso_days_before(adapters.now_iso(), 1),))  # idle, inside the window
+        c.commit()
+        pipeline.digest_step(cfg, "manual")
+        pipeline.consolidate_step(cfg, "manual")
+        store.update_config({"summarize_since_days": 14})
+        self.assertEqual(pipeline.redigest(c, store.config()), {"sessions": 1, "digests": 1})
+        self.assertEqual(c.execute("SELECT digested_seq FROM sessions").fetchone()[0], -1)
+        self.assertEqual(c.execute("SELECT COUNT(*) FROM memories").fetchone()[0], 1)
+        self.assertEqual(c.execute("SELECT COUNT(*) FROM evidence").fetchone()[0], 1)
+        c.commit()
+        self.assertEqual(pipeline.digest_step(store.config(), "manual")["digests"], 1)
+        c.close()
+
+    def test_consolidation_takes_a_few_digests_per_call_and_keeps_the_answer(self):
+        for i in range(3):
+            self.write_session(f"s{i}", msg("user", "以后都用中文回复"), msg("user", f"第 {i} 个"))
+        store.scan()
+        store.update_config({"pipeline": {"consolidate_max_inputs": 2}})
+        cfg = store.config()
+        while pipeline.digest_step(cfg, "manual"):
+            pass
+        c = store.conn()
+        self.assertEqual(len(pipeline.pending_inputs(c)), 3)
+        self.assertEqual(pipeline.consolidate_step(cfg, "manual")["inputs"], 2)
+        self.assertEqual(pipeline.consolidate_step(cfg, "manual")["inputs"], 1)
+        out = c.execute("SELECT output FROM batches WHERE kind='consolidate' ORDER BY id").fetchone()[0]
+        self.assertEqual(json.loads(out)["ops"][0]["op"], "add")
+        c.close()
+
     def test_sessions_in_progress_wait(self):
         now = adapters.now_iso()
         self.write_session("live", msg("user", "第一句", now), msg("user", "第二句", now))

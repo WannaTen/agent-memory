@@ -249,7 +249,7 @@ input.edit{height:36px;padding:0 12px}
 
 <section id="settings" class="page"><h1 data-i18n="Settings">Settings</h1><div class="section stack-lg panel"><form class="form" id="settingsForm">
 <label class="check"><input type="checkbox" name="auto_memory"><span data-i18n="Update memory automatically after each scan (uses your agent quota)"> Update memory automatically after each scan (uses your agent quota)</span></label>
-<div class="preset-buttons"><button class="btn" type="button" data-agent-preset="codex" data-i18n="Use Codex">Use Codex</button><button class="btn" type="button" data-agent-preset="claude" data-i18n="Use Claude">Use Claude</button></div>
+<div class="preset-buttons"><button class="btn" type="button" data-agent-preset="codex" data-i18n="Use Codex">Use Codex</button><button class="btn" type="button" data-agent-preset="claude" data-i18n="Use Claude">Use Claude</button><button class="btn" type="button" data-agent-preset="droid" data-i18n="Use Droid">Use Droid</button></div>
 <div class="hint" data-i18n="Presets set both stages. Save settings to apply; you can edit either command before saving.">Presets set both stages. Save settings to apply; you can edit either command before saving.</div>
 <div class="field"><label data-i18n="Memory agent command (merging and compaction)">Memory agent command (merging and compaction)</label><input name="memory_agent_command" placeholder='claude -p --output-format json --tools "" --no-session-persistence'><span class="hint" data-i18n="Gets the prompt on stdin and prints JSON. It runs in data/memory-agent; sessions it records there are not indexed.">Gets the prompt on stdin and prints JSON. It runs in data/memory-agent; sessions it records there are not indexed.</span></div>
 <div class="field"><label data-i18n="Digest agent command (optional, a cheaper model; empty = same as above)">Digest agent command (optional, a cheaper model; empty = same as above)</label><input name="digest_agent_command" placeholder='claude -p --output-format json --tools "" --no-session-persistence --model haiku'></div>
@@ -266,7 +266,7 @@ input.edit{height:36px;padding:0 12px}
 <div class="field"><textarea class="jsonarea" name="json.memory_policies"></textarea></div>
 <h3 class="formhead" data-i18n="Pipeline thresholds">Pipeline thresholds</h3>
 <div class="field"><textarea class="jsonarea" name="json.pipeline"></textarea></div>
-<div class="actions"><button class="btn primary" type="submit" data-i18n="Save settings">Save settings</button><button class="btn" type="button" id="reindex" data-i18n="Rebuild index">Rebuild index</button></div>
+<div class="actions"><button class="btn primary" type="submit" data-i18n="Save settings">Save settings</button><button class="btn" type="button" id="reindex" data-i18n="Rebuild index">Rebuild index</button><button class="btn" type="button" id="redigest" data-i18n="Re-digest recent sessions">Re-digest recent sessions</button></div>
 </form></div></section>
 </main></div><div class="notice" id="notice"></div>
 <script>
@@ -304,6 +304,7 @@ const translations = {
   "Prompt placeholders are filled at runtime; your instructions below are appended to this default.": "模板中的占位符会在运行时填入；下方补充要求将追加到此默认 Prompt。",
   "Use Codex": "使用 Codex",
   "Use Claude": "使用 Claude",
+  "Use Droid": "使用 Droid",
   "Presets set both stages. Save settings to apply; you can edit either command before saving.": "预设同时设置摘要与记忆命令，保存设置后生效；保存前可分别修改",
   "Custom prompts": "自定义 Prompt",
   "Optional instructions added to each built-in prompt. Leave empty for defaults. JSON format and evidence rules remain required.": "补充要求将加入各阶段内置 Prompt，留空使用默认规则。仍须遵守 JSON 格式和证据规则。",
@@ -407,6 +408,8 @@ const translations = {
   "Pipeline thresholds": "处理流程阈值",
   "Save settings": "保存设置",
   "Rebuild index": "重建索引",
+  "Re-digest recent sessions": "重新摘要近期会话",
+  "REDIGEST_CONFIRM": "按当前提示词重新摘要近期会话？这些会话的旧摘要会删除，记忆和证据保留。下次更新记忆时会调用模型，消耗额度。",
   "Edit": "编辑",
   "Unpin": "取消固定",
   "Pin": "固定",
@@ -461,7 +464,14 @@ const translations = {
 };
 let language = 'zh';
 try { const saved = localStorage.getItem('memory-hub-language'); if (saved === 'en' || saved === 'zh') language = saved; } catch {}
-function t(text) { return language === 'zh' ? (translations[text] || text) : text; }
+// English for keyed strings; other strings are their own English text
+const english = {
+  AGENTMEM_LEDE: 'What Claude Code and Codex keep for themselves, and the instruction files they read. Shown for reference; none of it is recorded again here',
+  OVERVIEW_LEDE: 'Sessions from your coding agents, trimmed and digested into long-term memory you can review, each item with its evidence',
+  SOURCES_LEDE: "Each source is an adapter: session logs, another agent's own memory, or a command",
+  REDIGEST_CONFIRM: 'Write the digests of recent sessions again with the current prompts? Their old digests are deleted; memories and evidence stay. The next memory update calls the model and uses quota.'
+};
+function t(text) { return language === 'zh' ? (translations[text] || text) : (english[text] || text); }
 function tr(en, zh) { return language === 'zh' ? zh : en; }
 function applyLanguage() {
   document.documentElement.lang = language === 'zh' ? 'zh-CN' : 'en';
@@ -838,9 +848,11 @@ $('#deleteSource').onclick = async () => {
 };
 
 $$('[data-agent-preset]').forEach(button => button.onclick = () => {
-  const command = button.dataset.agentPreset === 'codex'
-    ? 'codex exec --skip-git-repo-check --ephemeral --sandbox read-only --color never -'
-    : 'claude -p --output-format json --tools "" --no-session-persistence';
+  const command = {
+    codex: 'codex exec --skip-git-repo-check --ephemeral --sandbox read-only --color never -',
+    claude: 'claude -p --output-format json --tools "" --no-session-persistence',
+    droid: 'droid exec -f /dev/stdin -o text',
+  }[button.dataset.agentPreset];
   const form = $('#settingsForm');
   form.elements.namedItem('memory_agent_command').value = command;
   form.elements.namedItem('digest_agent_command').value = '';
@@ -870,6 +882,13 @@ $('#reindex').onclick = async () => {
   const r = await api('/api/reindex', {});
   await load();
   toast(tr(`Rebuilt · ${r.events} events from ${r.files} files`, `已重建 · ${r.files} 个文件、${r.events} 个事件`) + (r.errors.length ? tr(` · ${r.errors.length} errors`, ` · ${r.errors.length} 个错误`) : ''));
+};
+
+$('#redigest').onclick = async () => {
+  if (!confirm(t("REDIGEST_CONFIRM"))) return;
+  const r = await api('/api/redigest', {});
+  await load();
+  toast(r.error || tr(`${r.digests} digests of ${r.sessions} sessions dropped · run Update memory to write them again`, `已删除 ${r.sessions} 个会话的 ${r.digests} 份摘要 · 点“更新记忆”重新生成`));
 };
 
 $('#languageToggle').onchange = e => {
