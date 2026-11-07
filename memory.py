@@ -20,6 +20,9 @@ ARCHIVED = ("archived", "superseded", "merged", "retired")
 STATUSES = LIVE + ("review",) + ARCHIVED
 OPS = ("add", "confirm", "revise", "supersede", "retire", "noop")
 ORIGIN_WEIGHT = {"explicit": 1.0, "inferred": 0.8}
+CERTAINTY = ("confirmed", "unconfirmed")  # shown to work in a session, or still a guess or plan
+UNCONFIRMED_WEIGHT = 0.75
+REVIEW_OPS = ("keep", "revise", "retire")
 
 
 class Rejected(Exception):
@@ -78,7 +81,8 @@ def score(m, sources: int, cfg, now=None) -> float:
         return 1.0
     age = max(0.0, days_between(m["last_confirmed_at"] or m["created_at"], now or now_iso()))
     decay = 0.5 ** (age / policy(cfg, m["kind"])["half_life_days"])
-    return round((1 - math.exp(-sources / 2)) * decay * ORIGIN_WEIGHT.get(m["origin"], 0.8), 3)
+    doubt = UNCONFIRMED_WEIGHT if dict(m).get("certainty") == "unconfirmed" else 1.0
+    return round((1 - math.exp(-sources / 2)) * decay * ORIGIN_WEIGHT.get(m["origin"], 0.8) * doubt, 3)
 
 
 def record_version(c, mid, op, actor, batch_id, before, after, note=""):
@@ -91,7 +95,8 @@ def create_memory(c, actor, op, batch_id, **fields) -> str:
     now = now_iso()
     row = {"id": uuid.uuid4().hex, "kind": "default", "scope": "global", "title": "", "content": "", "status": "active",
            "origin": "inferred", "pinned": 0, "user_edited": 0, "created_at": now, "updated_at": now, "last_confirmed_at": now,
-           "status_changed_at": now, "supersedes": None, "superseded_by": None, "merged_into": None, **fields}
+           "status_changed_at": now, "supersedes": None, "superseded_by": None, "merged_into": None, "certainty": None,
+           "reviewed_at": now, **fields}
     c.execute(f"INSERT INTO memories({','.join(row)}) VALUES({','.join('?' * len(row))})", tuple(row.values()))
     record_version(c, row["id"], op, actor, batch_id, None, row)
     return row["id"]
@@ -192,17 +197,20 @@ def find_duplicate(c, kind, scope, content):
 
 
 def modify(c, target, op, change: dict, evidence, origin, actor, batch_id) -> str:
-    """Apply revise / supersede / retire to a live memory; returns the id that now carries the fact."""
-    observed = latest(*(e["observed_at"] for e in evidence))
+    """Apply revise / supersede / retire to a live memory; returns the id that now carries the fact.
+    A revise without evidence (a review fixing kind, title or certainty) neither confirms nor revives it."""
+    observed = latest(*(e["observed_at"] for e in evidence)) if evidence else None
     if op == "revise":
         update_memory(c, target["id"], actor, "revise", batch_id, kind=change.get("kind") or target["kind"], title=change.get("title") or target["title"],
-                      content=change["content"], status="active", last_confirmed_at=latest(target["last_confirmed_at"], observed),
+                      content=change["content"], status="active" if evidence else target["status"],
+                      last_confirmed_at=latest(target["last_confirmed_at"], observed),
+                      certainty=change.get("certainty") or target["certainty"],
                       origin="explicit" if "explicit" in (origin, target["origin"]) else "inferred")
         mid = target["id"]
     elif op == "supersede":
         mid = create_memory(c, actor, "supersede", batch_id, kind=change.get("kind") or target["kind"], scope=target["scope"],
                             title=change.get("title") or target["title"], content=change["content"], origin=origin,
-                            supersedes=target["id"], last_confirmed_at=observed)
+                            certainty=change.get("certainty"), supersedes=target["id"], last_confirmed_at=observed)
         update_memory(c, target["id"], actor, "supersede", batch_id, status="superseded", superseded_by=mid)
     else:  # retire
         update_memory(c, target["id"], actor, "retire", batch_id, note=change.get("reason") or "", status="retired")
@@ -213,6 +221,8 @@ def modify(c, target, op, change: dict, evidence, origin, actor, batch_id) -> st
 
 
 def propose(c, target, op, change, evidence, origin, reason, batch_id):
+    """Queue a change for the user. A memory has at most one pending proposal: the newer one replaces it."""
+    c.execute("UPDATE proposals SET status='replaced', resolved_at=? WHERE memory_id=? AND status='pending'", (now_iso(), target["id"]))
     keep = ("source_kind", "ref", "from_seq", "to_seq", "quote", "verified", "observed_at")
     payload = {**change, "origin": origin, "evidence": [{k: e.get(k) for k in keep} for e in evidence]}
     c.execute("INSERT INTO proposals(memory_id, op, payload, reason, batch_id, created_at) VALUES(?,?,?,?,?,?)",
@@ -243,6 +253,8 @@ def apply_one(c, cfg, op, inputs, mem_aliases, batch_id, stats):
     change = {"title": clean(op.get("title"), 120), "content": clean(op.get("content")), "reason": clean(op.get("reason"), 300)}
     if op.get("kind") in cfg["memory_policies"]:
         change["kind"] = op["kind"]
+    if op.get("certainty") in CERTAINTY:
+        change["certainty"] = op["certainty"]
 
     if name == "add":
         if not change["content"]:
@@ -260,7 +272,7 @@ def apply_one(c, cfg, op, inputs, mem_aliases, batch_id, stats):
             name = "confirm" if target else name
         if not target:
             mid = create_memory(c, "model", "add", batch_id, kind=kind, scope=scope, title=change["title"], content=change["content"],
-                                origin=origin, last_confirmed_at=latest(*(e["observed_at"] for e in evidence)))
+                                origin=origin, certainty=change.get("certainty"), last_confirmed_at=latest(*(e["observed_at"] for e in evidence)))
             for e in evidence:
                 add_evidence(c, mid, e, "add", batch_id)
             stats["add"] += 1
@@ -285,6 +297,68 @@ def apply_one(c, cfg, op, inputs, mem_aliases, batch_id, stats):
     if name in ("revise", "supersede") and not change["content"]:
         raise Rejected(f"{name} 缺少新内容")
     reason = protected(target, origin)
+    if reason:
+        propose(c, target, name, change, evidence, origin, reason, batch_id)
+        stats["proposals"] += 1
+        return
+    modify(c, target, name, change, evidence, origin, "model", batch_id)
+    stats[name] += 1
+
+
+# ---- review ----------------------------------------------------------------------------
+
+def apply_review(c, cfg, ops, inputs: dict, mem_aliases: dict, batch_id) -> dict:
+    """Apply a review of existing memories. keep leaves a memory as it is; revise may fix kind,
+    title or certainty without evidence, but new content needs evidence; retire needs a reason.
+    Every memory shown counts as reviewed, whatever the model said about it."""
+    stats = {"kept": 0, "revise": 0, "retire": 0, "proposals": 0, "rejected": []}
+    for i, op in enumerate(ops if isinstance(ops, list) else []):
+        try:
+            review_one(c, cfg, op if isinstance(op, dict) else {}, inputs, mem_aliases, batch_id, stats)
+        except Rejected as e:
+            stats["rejected"].append(f"#{i + 1} {e}")
+    now = now_iso()
+    for mid in mem_aliases.values():
+        c.execute("UPDATE memories SET reviewed_at=? WHERE id=?", (now, mid))
+    return stats
+
+
+def review_one(c, cfg, op, inputs, mem_aliases, batch_id, stats):
+    name = op.get("op")
+    if name not in REVIEW_OPS:
+        raise Rejected(f"复查不支持操作 {name!r}")
+    target = get(c, mem_aliases.get(str(op.get("id") or "")))
+    if not target:
+        raise Rejected(f"{name} 引用了不存在的记忆 {op.get('id')!r}")
+    if target["status"] not in LIVE:
+        raise Rejected(f"{name} 的目标已不是有效记忆")
+    if name == "keep":
+        stats["kept"] += 1
+        return
+    evidence = resolve_evidence(op.get("evidence"), inputs)
+    change = {"title": clean(op.get("title"), 120) or target["title"], "content": clean(op.get("content")) or target["content"],
+              "reason": clean(op.get("reason"), 300)}
+    if op.get("kind") in cfg["memory_policies"]:
+        change["kind"] = op["kind"]
+    if op.get("certainty") in CERTAINTY:
+        change["certainty"] = op["certainty"]
+    if name == "retire":
+        if not change["reason"]:
+            raise Rejected("retire 需要说明理由")
+        origin = decide_origin(op.get("origin"), evidence)
+        touches_content = True
+    else:
+        touches_content = norm_text(change["content"]) != norm_text(target["content"])
+        if touches_content and not evidence:
+            raise Rejected("修改内容需要引用输入作为证据")
+        if not touches_content and all(change.get(k) in (None, target[k]) for k in ("title", "kind", "certainty")):
+            stats["kept"] += 1
+            return
+        origin = decide_origin(op.get("origin"), evidence) if touches_content else target["origin"]
+    if target["pinned"] or target["user_edited"]:
+        reason = "固定或手动修改过的记忆"
+    else:
+        reason = protected(target, origin) if touches_content else None
     if reason:
         propose(c, target, name, change, evidence, origin, reason, batch_id)
         stats["proposals"] += 1

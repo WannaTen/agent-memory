@@ -193,7 +193,7 @@ input.edit{height:36px;padding:0 12px}
 
 /* Memory update progress */
 .job-progress{margin-top:16px}
-.progress-steps{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;margin:0;padding:16px 20px;list-style:none}
+.progress-steps{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px;margin:0;padding:16px 20px;list-style:none}
 .progress-steps li{display:flex;align-items:center;gap:6px;padding-top:8px;border-top:2px solid var(--line-strong);color:var(--muted);font-size:13px}
 .progress-steps li.done{border-color:var(--text-2);color:var(--text-2)}
 .progress-steps li.current{border-color:var(--accent);color:var(--text)}
@@ -257,6 +257,7 @@ input.edit{height:36px;padding:0 12px}
 <h3 class="formhead" data-i18n="Custom prompts">Custom prompts</h3><div class="hint" data-i18n="Optional instructions added to each built-in prompt. Leave empty for defaults. JSON format and evidence rules remain required.">Optional instructions added to each built-in prompt. Leave empty for defaults. JSON format and evidence rules remain required.</div>
 <div class="field"><label data-i18n="Session digest instructions">Session digest instructions</label><details class="default-prompt"><summary data-i18n="Default prompt (read only)">Default prompt (read only)</summary><pre data-default-prompt="digest" lang="zh-CN"></pre></details><textarea name="digest_instructions"></textarea></div>
 <div class="field"><label data-i18n="Memory update instructions">Memory update instructions</label><details class="default-prompt"><summary data-i18n="Default prompt (read only)">Default prompt (read only)</summary><pre data-default-prompt="consolidate" lang="zh-CN"></pre></details><textarea name="consolidate_instructions"></textarea></div>
+<div class="field"><label data-i18n="Memory review instructions">Memory review instructions</label><details class="default-prompt"><summary data-i18n="Default prompt (read only)">Default prompt (read only)</summary><pre data-default-prompt="review" lang="zh-CN"></pre></details><textarea name="review_instructions"></textarea></div>
 <div class="field"><label data-i18n="Memory compaction instructions">Memory compaction instructions</label><details class="default-prompt"><summary data-i18n="Default prompt (read only)">Default prompt (read only)</summary><pre data-default-prompt="compact" lang="zh-CN"></pre></details><textarea name="compact_instructions"></textarea></div>
 <div class="field"><label data-i18n="Work log instructions">Work log instructions</label><details class="default-prompt"><summary data-i18n="Default prompt (read only)">Default prompt (read only)</summary><pre data-default-prompt="rollup" lang="zh-CN"></pre></details><textarea name="rollup_instructions"></textarea></div>
 <h3 class="formhead" data-i18n="Trimming">Trimming</h3><div class="hint" data-i18n="Applied while indexing. Tool outputs, reasoning and injected instructions are always dropped. Rebuild the index to apply changes to existing sessions.">Applied while indexing. Tool outputs, reasoning and injected instructions are always dropped. Rebuild the index to apply changes to existing sessions.</div>
@@ -308,6 +309,10 @@ const translations = {
   "Optional instructions added to each built-in prompt. Leave empty for defaults. JSON format and evidence rules remain required.": "补充要求将加入各阶段内置 Prompt，留空使用默认规则。仍须遵守 JSON 格式和证据规则。",
   "Session digest instructions": "会话摘要补充要求",
   "Memory update instructions": "记忆更新补充要求",
+  "Memory review instructions": "记忆复查补充要求",
+  "kept": "保留",
+  "reviewed": "已复查",
+  "unconfirmed": "未验证",
   "Memory compaction instructions": "记忆整理补充要求",
   "Work log instructions": "工作日志补充要求",
   "Last error: ": "上次错误：",
@@ -521,7 +526,8 @@ function renderAgentMemory() {
 function jobSummary(r) {
   if (!r) return '';
   const ops = Object.entries(r.ops || {}).filter(([, n]) => n).map(([k, n]) => `${n} ${t(k)}`).join(', ') || t("no changes");
-  return tr(`${r.digests} digests · ${ops}`, `${r.digests} 个摘要 · ${ops}`) + (r.proposals ? tr(` · ${r.proposals} proposals`, ` · ${r.proposals} 条建议`) : '') + (r.rejected ? tr(` · ${r.rejected} rejected`, ` · ${r.rejected} 条已拒绝`) : '') + (r.merged ? tr(` · ${r.merged} merged`, ` · ${r.merged} 条已合并`) : '');
+  const rv = r.review || {}, reviewed = r.reviewed ? tr(` · reviewed ${r.reviewed} (${rv.revise || 0} revised, ${rv.retire || 0} retired)`, ` · 复查 ${r.reviewed} 条（修订 ${rv.revise || 0}，停用 ${rv.retire || 0}）`) : '';
+  return tr(`${r.digests} digests · ${ops}`, `${r.digests} 个摘要 · ${ops}`) + reviewed + (r.proposals ? tr(` · ${r.proposals} proposals`, ` · ${r.proposals} 条建议`) : '') + (r.rejected ? tr(` · ${r.rejected} rejected`, ` · ${r.rejected} 条已拒绝`) : '') + (r.merged ? tr(` · ${r.merged} merged`, ` · ${r.merged} 条已合并`) : '');
 }
 
 async function load() {
@@ -543,6 +549,7 @@ function memoryRow(x, full) {
   const meta = [scopeLabel(x.scope)];
   if (x.kind !== 'default') meta.push(kindLabel(x.kind));
   if (x.origin === 'explicit') meta.push(t("explicit"));
+  if (x.certainty === 'unconfirmed') meta.push(t("unconfirmed"));
   meta.push(`${Math.round(x.score * 100)}%`, tr(`confirmed ${ago(x.last_confirmed_at)}`, `确认于${ago(x.last_confirmed_at)}`));
   if (!full) return `<div class="row"><div class="rowmain"><div class="rowtitle">${esc(x.title)}${cite}</div><div class="rowmeta">${esc(meta.join(' · '))}</div></div></div>`;
   const status = x.status === 'active' ? '' : `<span class="badge ${x.status === 'review' ? 'red' : x.status === 'stale' ? 'amber' : ''}">${esc(t(x.status))}</span>`;
@@ -555,10 +562,10 @@ function memoryRow(x, full) {
     <div class="rowbody">${esc(x.content)}</div><div class="rowmeta">${esc(meta.join(' · '))}</div><div class="slot"></div></div>`;
 }
 
-const JOB_STAGES = ['lifecycle', 'digest', 'consolidate', 'compact', 'rollup'];
+const JOB_STAGES = ['lifecycle', 'digest', 'consolidate', 'review', 'compact', 'rollup'];
 function stageName(stage) {
   const names = {lifecycle:['Lifecycle checks','策略检查'], digest:['Session digests','会话摘要'],
-    consolidate:['Memory update','记忆更新'], compact:['Memory compaction','记忆整理'], rollup:['Work logs','工作日志']};
+    consolidate:['Memory update','记忆更新'], review:['Memory review','记忆复查'], compact:['Memory compaction','记忆整理'], rollup:['Work logs','工作日志']};
   return names[stage] ? tr(...names[stage]) : stage;
 }
 function duration(start, end) {

@@ -82,7 +82,7 @@ def status(c):
                                                   LEFT JOIN sessions s ON s.id=d.session_id ORDER BY d.id DESC LIMIT 5""")],
         "config": cfg,
         "default_prompts": {stage: getattr(pipeline, stage.upper() + "_PROMPT")
-                            for stage in ("digest", "consolidate", "compact", "rollup")},
+                            for stage in ("digest", "consolidate", "review", "compact", "rollup")},
     }
 
 

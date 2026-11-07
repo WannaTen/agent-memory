@@ -55,6 +55,7 @@ codex exec --skip-git-repo-check --ephemeral --sandbox read-only --color never -
 2. **记忆流水线**（规则见 [docs/memory-design.md](docs/memory-design.md)）：
    - 会话空闲后写摘要。
    - 每天（或攒够输入后）把摘要合并进长期记忆，分为关于你、环境、项目、经历、做法、agent 六类；隐私和说明文件里已写过的内容不记。模型只提议 add / confirm / revise / supersede / retire 操作，由程序校验证据后执行，并保留版本历史。
+   - 定期复查已有记忆：对照证据和之后的会话，改正、改分类或撤掉过时的。
    - 每周整理重复条目。
    - 按周、按月汇总摘要。
    - 过期、归档、清除按策略表自动进行。

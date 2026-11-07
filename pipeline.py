@@ -24,6 +24,9 @@ INSTRUCTION_CONTEXT_CHARS = 20000
 MEMORY_CONTEXT_CHARS = 30000
 COMPACT_CONTEXT_CHARS = 60000
 ROLLUPS_PER_RUN = 10
+REVIEW_ITEMS = 30            # memories per review call
+REVIEW_CONTEXT_CHARS = 50000  # digests shown per review call
+REVIEW_BATCHES_PER_RUN = 3
 
 DIGEST_PROMPT = MEMORY_AGENT_MARK + """
 你在为 coding-agent 会话写摘要，供之后整理长期记忆和写工作日志使用。会话已预先裁剪：工具输出和推理已删除，→ 开头是工具调用摘要，✗ 开头是失败的工具调用。
@@ -56,15 +59,13 @@ KIND_GUIDE = {
     "agent": "agent 自己：每个 agent 擅长什么、在这里表现如何，agent 在这里犯过的错和被纠正的方式",
 }
 
-CONSOLIDATE_PROMPT = MEMORY_AGENT_MARK + """
-你在维护一个 agent 对这套系统的长期记忆：它在这里工作，要越来越熟悉这里的环境、项目、做事方式和一起工作的用户。
-下面是已有的相关记忆（M 开头）、agent 已经会读到的说明文件，以及新的会话摘要（D 开头）。
-
+# What is worth keeping and how to write it; shared by consolidation and review.
+RECORD_GUIDE = """
 记之前先回答三个问题，有一个答不上就不记：
 1. 以后什么情况下会用上？说不出具体情况就不记。
 2. 到时候在现场能自己弄清楚吗？用 ls、grep、读文件几分钟就能知道的不记；只在用户脑子里、要试错才知道、要在大量代码里找的才记。
 3. 多久会变？很快就会变的不记，例如进度、测试通过数、是否已提交、“截至某日尚未完成”。
-最有价值的输入是用户的纠正（agent 以为的和实际不一样的地方），以及失败后找到的真正原因。
+最有价值的是用户的纠正（agent 以为的和实际不一样的地方），以及失败后找到的真正原因。
 
 不要记：
 - 个人隐私：健康、财务、行踪、家庭、身份等个人生活信息，即使和工作有间接关系
@@ -76,15 +77,25 @@ CONSOLIDATE_PROMPT = MEMORY_AGENT_MARK + """
 kind 只能是下面之一：
 {kinds}
 
+怎么写：
+- 每条记忆只陈述一件事，脱离上下文也能看懂；日期写成绝对日期。title 是一行索引，只看 title 就要能判断什么时候需要展开它。
+- practice 的 content 分三行写：“规则：……”“依据：怎么知道它成立”“陷阱：……”（没有就省略这一行）。
+- certainty：会话里有结果证明它成立（跑通了、用户确认了、亲眼看到了）为 confirmed；推测、计划、还没试过为 unconfirmed。
+- 不写密钥、密码、token。
+"""
+
+CONSOLIDATE_PROMPT = MEMORY_AGENT_MARK + """
+你在维护一个 agent 对这套系统的长期记忆：它在这里工作，要越来越熟悉这里的环境、项目、做事方式和一起工作的用户。
+下面是已有的相关记忆（M 开头）、agent 已经会读到的说明文件，以及新的会话摘要（D 开头）。
+""" + RECORD_GUIDE + """
 根据输入输出对记忆的操作：
 - add：新的、值得长期记住的信息。
 - confirm：已有记忆在输入里再次得到印证，内容不变。
-- revise：补充或修正已有记忆，给出完整的新内容；kind 不对时一并给出正确的 kind。
+- revise：补充或修正已有记忆，给出完整的新内容；kind 或 certainty 不对时一并改正。
 - supersede：输入与已有记忆冲突，给出取而代之的新内容。
 - retire：已有记忆不再成立，例如方案已放弃、描述的状态已经过去，或它属于上面“不要记”的内容。
 规则：
-- 只依据输入，不编造；不写密钥、密码、token。
-- 每条记忆只陈述一件事，脱离上下文也能看懂；日期写成绝对日期。title 是一行索引，只看 title 就要能判断什么时候需要展开它。
+- 只依据输入，不编造。
 - 每个操作都必须带 evidence：[{"input":"D1","quote":"..."}]，quote 逐字摘自该输入。retire 一条与说明文件重复的记忆时，可以引用本批任一输入。
 - origin：证据是用户原话（摘要里用「」引用的内容），并且记忆没有超出原话的意思，为 explicit；否则为 inferred。
 - scope：对 agent 工作方式的通用要求、和项目无关的环境与做法用 "global"，即使是在某个项目里说的；只对某个项目成立的用 "project:<项目名>"，项目名只能取自证据所在输入标题行的 project 或“涉及”。
@@ -92,11 +103,33 @@ kind 只能是下面之一：
 
 只输出 JSON：
 {"ops":[
- {"op":"add","kind":"user","scope":"global","title":"短标题","content":"...","origin":"explicit","evidence":[{"input":"D1","quote":"..."}]},
+ {"op":"add","kind":"user","scope":"global","title":"短标题","content":"...","origin":"explicit","certainty":"confirmed","evidence":[{"input":"D1","quote":"..."}]},
  {"op":"confirm","id":"M2","evidence":[{"input":"D1","quote":"..."}]},
- {"op":"revise","id":"M3","kind":"practice","title":"...","content":"...","origin":"inferred","evidence":[...]},
- {"op":"supersede","id":"M4","title":"...","content":"...","origin":"explicit","evidence":[...]},
+ {"op":"revise","id":"M3","kind":"practice","title":"...","content":"规则：...\n依据：...\n陷阱：...","origin":"inferred","certainty":"confirmed","evidence":[...]},
+ {"op":"supersede","id":"M4","title":"...","content":"...","origin":"explicit","certainty":"unconfirmed","evidence":[...]},
  {"op":"retire","id":"M5","reason":"...","evidence":[...]}
+]}
+"""
+
+REVIEW_PROMPT = MEMORY_AGENT_MARK + """
+你在复查一个 agent 对这套系统的长期记忆：它在这里工作，要越来越熟悉这里的环境、项目、做事方式和一起工作的用户。记错的东西比没记更糟，它会让 agent 在出错时怀疑自己而不是怀疑记忆。
+下面是要复查的记忆（M 开头，附当初的证据）、agent 已经会读到的说明文件，以及相关的会话摘要（D 开头，包括证据所在的摘要和之后的新会话）。
+""" + RECORD_GUIDE + """
+对每条记忆给出一个操作：
+- keep：仍然成立、值得记，分类和写法也没问题。
+- revise：需要修正或补充，或者 kind、certainty、title、写法不对。改了内容就必须带 evidence；只改 kind、certainty、title 可以不带。
+- retire：不再成立（之后的会话表明情况变了、方案已放弃），或者按上面的标准本来就不该记（进度快照、说明文件已写过、隐私、现场一查就知道）。必须给出 reason，有相关输入时带上 evidence。
+规则：
+- 之后的会话和记忆矛盾时，以较新的为准。
+- 拿不准是否还成立时选 keep 或 revise，并把 certainty 标为 unconfirmed，不要直接 retire。
+- evidence 的 quote 逐字摘自所引用的输入；origin 规则与写入时相同：证据是用户原话且没有超出原话的意思为 explicit，否则为 inferred。
+
+只输出 JSON：
+{"ops":[
+ {"op":"keep","id":"M1"},
+ {"op":"revise","id":"M2","kind":"practice","certainty":"confirmed","title":"...","content":"规则：...\n依据：...","evidence":[{"input":"D1","quote":"..."}]},
+ {"op":"revise","id":"M3","kind":"environment","certainty":"unconfirmed"},
+ {"op":"retire","id":"M4","reason":"..."}
 ]}
 """
 
@@ -335,7 +368,7 @@ def instruction_context(c, cfg, projects) -> str:
     for d in instruction_docs(c, cfg, projects, INSTRUCTION_FILE_CHARS):
         block = f"### {d['path']}（{'全局' if d['scope'] == 'global' else '项目 ' + d['scope']}）\n{d['text']}"
         if used + len(block) > INSTRUCTION_CONTEXT_CHARS:
-            break
+            continue  # a smaller file further down may still fit
         out.append(block)
         used += len(block) + 2
     return "\n\n".join(out) or "（无）"
@@ -349,7 +382,8 @@ def memory_context(c, cfg, scopes):
                        tuple(scopes)):
         alias = f"M{len(aliases) + 1}"
         notes = [f"{mem.source_count(c, m['id'])} 个来源", f"最近确认 {(m['last_confirmed_at'] or '')[:10]}"]
-        notes += [label for flag, label in ((m["status"] == "stale", "已过期"), (m["pinned"], "已固定"), (m["origin"] == "explicit", "用户明确表达"))
+        notes += [label for flag, label in ((m["status"] == "stale", "已过期"), (m["pinned"], "已固定"), (m["origin"] == "explicit", "用户明确表达"),
+                                            (m["certainty"] == "unconfirmed", "未验证"), (m["certainty"] == "confirmed", "已验证"))
                   if flag]
         line = f"{alias} [{m['kind']}] {m['scope']} · {m['title']}：{clip(m['content'], 500)}（{'，'.join(notes)}）"
         if used + len(line) > MEMORY_CONTEXT_CHARS:
@@ -381,7 +415,7 @@ def consolidate_step(cfg, trigger) -> dict | None:
             room -= block_len
         scopes = {"global"} | {f"project:{p}" for it in picked for p in it["projects"]}
         mem_aliases, mem_text = memory_context(c, cfg, sorted(scopes))
-        prompt = (stage_prompt(cfg, "consolidate", CONSOLIDATE_PROMPT.replace("{kinds}", kind_list(cfg)))
+        prompt = (stage_prompt(cfg, "consolidate", CONSOLIDATE_PROMPT.replace("{kinds}", kind_list(cfg), 1))
                   + "\n## 已有记忆\n" + mem_text + "\n\n## 已有说明文件\n" + instruction_context(c, cfg, {p for it in picked for p in it["projects"]})
                   + "\n\n## 输入\n" + "\n\n".join(blocks))
 
@@ -410,7 +444,102 @@ def should_consolidate(c, cfg, trigger) -> bool:
     return not last or mem.days_between(last, now_iso()) * 24 >= cfg["pipeline"]["consolidate_interval_hours"]
 
 
-# ---- 3. compaction -----------------------------------------------------------------------
+# ---- 3. review ---------------------------------------------------------------------------
+
+def review_due(c, cfg, now=None) -> list:
+    """Live, unpinned memories whose kind's review_after_days has passed since they were last reviewed;
+    never-reviewed ones first, then the longest unreviewed."""
+    now = now or now_iso()
+    due = [m for m in c.execute("SELECT * FROM memories WHERE status IN ('active','stale') AND pinned=0")
+           if not m["reviewed_at"] or mem.days_between(m["reviewed_at"], now) >= mem.policy(cfg, m["kind"])["review_after_days"]]
+    return sorted(due, key=lambda m: (m["reviewed_at"] or "", m["scope"]))
+
+
+def should_review(c, cfg, trigger) -> bool:
+    if not review_due(c, cfg):
+        return False
+    if trigger != "auto":
+        return True
+    last = last_ok(c, "review")
+    return not last or mem.days_between(last, now_iso()) * 24 >= cfg["pipeline"]["review_interval_hours"]
+
+
+def overlapping_digests(c, ref, from_seq, to_seq):
+    return c.execute("SELECT d.*, s.source FROM digests d LEFT JOIN sessions s ON s.id=d.session_id WHERE d.session_id=? AND d.from_seq<=? AND d.to_seq>=?",
+                     (ref, to_seq, from_seq)).fetchall()
+
+
+def build_review_batch(c, cfg, memories):
+    """Memory lines with their evidence, plus the digests behind that evidence and the later digests
+    of the same projects (newest first), within REVIEW_CONTEXT_CHARS."""
+    inputs, blocks, room, digest_alias = {}, [], REVIEW_CONTEXT_CHARS, {}
+
+    def add_digest(d) -> str | None:
+        nonlocal room
+        if d["id"] in digest_alias:
+            return digest_alias[d["id"]]
+        projects = [p for p in dict.fromkeys([d["project"], *json.loads(d["projects"] or "[]")]) if p]
+        block = f"### D{len(inputs) + 1} · 会话摘要 · {d['source'] or '-'} · project={d['project'] or '-'} · {(d['ts_end'] or '')[:10]}\n{d['body']}"
+        if len(block) > room:
+            return None
+        alias = f"D{len(inputs) + 1}"
+        room -= len(block) + 2
+        digest_alias[d["id"]] = alias
+        inputs[alias] = {"source_kind": "session", "ref": d["session_id"], "from_seq": d["from_seq"], "to_seq": d["to_seq"],
+                         "text": d["body"], "observed_at": d["ts_end"] or d["created_at"], "projects": projects,
+                         "user_text": user_text(c, d["session_id"], d["from_seq"], d["to_seq"])}
+        blocks.append(block)
+        return alias
+
+    aliases, lines = {}, []
+    for m in memories:
+        alias = f"M{len(aliases) + 1}"
+        aliases[alias] = m["id"]
+        notes = [f"最近确认 {(m['last_confirmed_at'] or '')[:10]}", "用户明确表达" if m["origin"] == "explicit" else "推断"]
+        notes += [{"confirmed": "已验证", "unconfirmed": "未验证"}[m["certainty"]]] if m["certainty"] else []
+        notes += ["已过期"] if m["status"] == "stale" else []
+        lines.append(f"{alias} [{m['kind']}] {m['scope']} · {m['title']}：{m['content']}（{'，'.join(notes)}）")
+        for e in c.execute("SELECT * FROM evidence WHERE memory_id=? ORDER BY observed_at", (m["id"],)).fetchall():
+            where = ""
+            if e["source_kind"] == "session":
+                where = "、".join(a for d in overlapping_digests(c, e["ref"], e["from_seq"], e["to_seq"]) if (a := add_digest(d)))
+            lines.append(f"  证据：「{clip(e['quote'], 200)}」" + (f"（{where}）" if where else "（来源摘要已不在）" if e["source_kind"] == "session" else "（来自 agent 自带记忆）"))
+    projects = {m["scope"][8:] for m in memories if m["scope"].startswith("project:")}
+    since = min((m["last_confirmed_at"] or m["created_at"] or "") for m in memories)
+    later = c.execute("SELECT d.*, s.source FROM digests d LEFT JOIN sessions s ON s.id=d.session_id WHERE COALESCE(d.ts_end, d.created_at) > ? ORDER BY COALESCE(d.ts_end, d.created_at) DESC",
+                      (since,)).fetchall()
+    has_global = any(m["scope"] == "global" for m in memories)
+    for d in later:
+        touched = {d["project"], *json.loads(d["projects"] or "[]")}
+        if has_global or touched & projects:
+            add_digest(d)
+    return aliases, "\n".join(lines), inputs, blocks, projects
+
+
+def review_step(cfg, trigger) -> dict | None:
+    """Re-check one batch of due memories against their evidence and later sessions."""
+    c = conn()
+    try:
+        due = review_due(c, cfg)[:REVIEW_ITEMS]
+        if not due:
+            return None
+        aliases, mem_text, inputs, blocks, projects = build_review_batch(c, cfg, due)
+        prompt = (stage_prompt(cfg, "review", REVIEW_PROMPT.replace("{kinds}", kind_list(cfg), 1))
+                  + "\n## 要复查的记忆\n" + mem_text + "\n\n## 已有说明文件\n" + instruction_context(c, cfg, projects)
+                  + "\n\n## 会话摘要\n" + ("\n\n".join(blocks) or "（无）"))
+
+        def work(bid):
+            result = run_agent(cfg["memory_agent_command"], prompt, cfg["memory_agent_timeout_seconds"])
+            stats = mem.apply_review(c, cfg, result.get("ops"), inputs, aliases, bid)
+            stats["reviewed"] = len(aliases)
+            return stats
+
+        return in_batch(c, "review", trigger, work)
+    finally:
+        c.close()
+
+
+# ---- 4. compaction -----------------------------------------------------------------------
 
 def compact_scopes(c, cfg) -> tuple[list[str], bool]:
     """Scopes to compact: any over its cap, plus all sizeable scopes when the weekly pass is due."""
@@ -462,7 +591,7 @@ def compact_step(cfg, trigger) -> dict | None:
         c.close()
 
 
-# ---- 4. rollups ----------------------------------------------------------------------------
+# ---- 5. rollups ----------------------------------------------------------------------------
 
 def week_start(ts: str) -> str:
     d = mem.parse_ts(ts)
@@ -542,21 +671,22 @@ def has_pending_work(cfg=None, trigger="manual") -> bool:
     c = conn()
     try:
         eligible, _ = digest_candidates(c, cfg)
-        return bool(eligible or (pending_inputs(c) and should_consolidate(c, cfg, trigger)))
+        return bool(eligible or (pending_inputs(c) and should_consolidate(c, cfg, trigger)) or should_review(c, cfg, trigger))
     finally:
         c.close()
 
 
 def run_pipeline(trigger="manual") -> dict:
-    """digest (until nothing is eligible) → consolidate (until inputs are used up) → compact → rollup."""
+    """digest (until nothing is eligible) → consolidate (until inputs are used up) → review → compact → rollup."""
     if not JOB_LOCK.acquire(blocking=False):
         return {"ok": False, "error": "记忆流水线已在运行"}
     JOB.update(running=True, step="lifecycle", trigger=trigger, started_at=now_iso(), finished_at=None, result=None, error=None,
                completed_steps=[], batch_counts={}, batch_started_at=None, progress=None,
                thread_id=threading.current_thread().ident)
-    totals = {"digests": 0, "skipped_sessions": 0, "consolidations": 0, "ops": {}, "rejected": 0, "proposals": 0, "merged": 0, "rollups": 0}
+    totals = {"digests": 0, "skipped_sessions": 0, "consolidations": 0, "ops": {}, "rejected": 0, "proposals": 0, "reviewed": 0,
+              "review": {}, "merged": 0, "rollups": 0}
     def report():
-        JOB["progress"] = {**totals, "ops": dict(totals["ops"])}
+        JOB["progress"] = {**totals, "ops": dict(totals["ops"]), "review": dict(totals["review"])}
 
     def advance(step):
         JOB["completed_steps"] = [*JOB["completed_steps"], JOB["step"]]
@@ -586,6 +716,21 @@ def run_pipeline(trigger="manual") -> dict:
             totals["consolidations"] += 1
             for op in mem.OPS[:-1]:
                 totals["ops"][op] = totals["ops"].get(op, 0) + r.get(op, 0)
+            totals["rejected"] += len(r["rejected"])
+            totals["proposals"] += r["proposals"]
+            report()
+        advance("review")
+        c = conn()
+        try:
+            due = should_review(c, cfg, trigger)
+        finally:
+            c.close()
+        for _ in range(REVIEW_BATCHES_PER_RUN if due else 0):
+            if not (r := review_step(cfg, trigger)):
+                break
+            totals["reviewed"] += r["reviewed"]
+            for k in ("kept", "revise", "retire"):
+                totals["review"][k] = totals["review"].get(k, 0) + r[k]
             totals["rejected"] += len(r["rejected"])
             totals["proposals"] += r["proposals"]
             report()

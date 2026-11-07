@@ -27,16 +27,18 @@ FILE_KINDS = ("claude", "codex", "droid", "jsonl")
 IMPORT_KINDS = ("claude-memory", "codex-memory")
 KINDS = FILE_KINDS + ("json", "devin", "command") + IMPORT_KINDS
 
-POLICY_DEFAULT = {"singleton": False, "stale_after_days": 30, "half_life_days": 90, "archive_after_days": 60, "max_per_scope": 200}
+POLICY_DEFAULT = {"singleton": False, "stale_after_days": 30, "half_life_days": 90, "archive_after_days": 60, "max_per_scope": 200,
+                  "review_after_days": 30}
 # Built-in kinds of memory, see docs/memory-design.md. A preference that is followed is rarely said
 # again, so kinds that stay true without being repeated go stale slowly.
+# What changes often (environment, works) is re-checked against later sessions more often.
 KIND_POLICIES = {
-    "user": {"stale_after_days": 365, "half_life_days": 365, "archive_after_days": 180},
-    "environment": {"stale_after_days": 90, "half_life_days": 180, "archive_after_days": 90},
-    "works": {"stale_after_days": 90, "half_life_days": 180, "archive_after_days": 90},
-    "history": {"stale_after_days": 365, "half_life_days": 365, "archive_after_days": 180},
-    "practice": {"stale_after_days": 120, "half_life_days": 180, "archive_after_days": 90},
-    "agent": {"stale_after_days": 90, "half_life_days": 180, "archive_after_days": 90},
+    "user": {"stale_after_days": 365, "half_life_days": 365, "archive_after_days": 180, "review_after_days": 90},
+    "environment": {"stale_after_days": 90, "half_life_days": 180, "archive_after_days": 90, "review_after_days": 14},
+    "works": {"stale_after_days": 90, "half_life_days": 180, "archive_after_days": 90, "review_after_days": 14},
+    "history": {"stale_after_days": 365, "half_life_days": 365, "archive_after_days": 180, "review_after_days": 180},
+    "practice": {"stale_after_days": 120, "half_life_days": 180, "archive_after_days": 90, "review_after_days": 30},
+    "agent": {"stale_after_days": 90, "half_life_days": 180, "archive_after_days": 90, "review_after_days": 30},
 }
 # Instruction files agents already read; what they say is not recorded again.
 INSTRUCTION_FILES = ["~/.claude/CLAUDE.md", "~/.codex/AGENTS.md", "/etc/claude-code/CLAUDE.md"]
@@ -50,6 +52,7 @@ PIPELINE_DEFAULT = {
     "consolidate_context_chars": 80000,  # inputs per consolidation call
     "consolidate_min_inputs": 5,        # auto mode: consolidate once this many inputs wait ...
     "consolidate_interval_hours": 24,   # ... or this long after the last consolidation
+    "review_interval_hours": 24,        # auto mode: re-check due memories at most this often
     "compact_interval_days": 7,
     "compact_min_items": 10,            # weekly compaction only looks at scopes this large
     "rollup_weekly_after_days": 14,
@@ -66,6 +69,7 @@ DEFAULT = {
     "consolidate_instructions": "",
     "compact_instructions": "",
     "rollup_instructions": "",
+    "review_instructions": "",
     "memory_agent_timeout_seconds": 300,
     "summarize_since_days": 14,
     "trim": dict(TRIM_DEFAULT),
@@ -101,7 +105,7 @@ CREATE TABLE IF NOT EXISTS imports(id TEXT PRIMARY KEY, source TEXT, path TEXT, 
   hash TEXT, updated_at TEXT, consumed_hash TEXT, removed_at TEXT);
 CREATE TABLE IF NOT EXISTS memories(id TEXT PRIMARY KEY, kind TEXT, scope TEXT, title TEXT, content TEXT, status TEXT, origin TEXT,
   pinned INTEGER DEFAULT 0, user_edited INTEGER DEFAULT 0, created_at TEXT, updated_at TEXT, last_confirmed_at TEXT, status_changed_at TEXT,
-  supersedes TEXT, superseded_by TEXT, merged_into TEXT);
+  supersedes TEXT, superseded_by TEXT, merged_into TEXT, certainty TEXT, reviewed_at TEXT);
 CREATE TABLE IF NOT EXISTS evidence(id INTEGER PRIMARY KEY AUTOINCREMENT, memory_id TEXT, source_kind TEXT, ref TEXT, from_seq INTEGER,
   to_seq INTEGER, quote TEXT, verified INTEGER, observed_at TEXT, op TEXT, batch_id INTEGER, created_at TEXT, UNIQUE(memory_id, ref));
 CREATE TABLE IF NOT EXISTS memory_versions(id INTEGER PRIMARY KEY AUTOINCREMENT, memory_id TEXT, op TEXT, actor TEXT, batch_id INTEGER,
@@ -142,7 +146,7 @@ def normalize(raw: dict) -> dict:
     cfg = json.loads(json.dumps(DEFAULT))
     cfg.update({k: v for k, v in raw.items() if k in DEFAULT and k not in NESTED})
     for k in ("memory_agent_command", "digest_agent_command", "digest_instructions",
-              "consolidate_instructions", "compact_instructions", "rollup_instructions"):
+              "consolidate_instructions", "compact_instructions", "rollup_instructions", "review_instructions"):
         cfg[k] = str(cfg[k] or "")
     cfg["auto_memory"] = bool(cfg["auto_memory"])
     for k, lo in INT_SETTINGS:
@@ -152,7 +156,7 @@ def normalize(raw: dict) -> dict:
         cfg["trim"][k] = _int(cfg["trim"][k], TRIM_DEFAULT[k], lo)
     cfg["pipeline"] = _ints(raw.get("pipeline"), PIPELINE_DEFAULT)
     policies = raw.get("memory_policies") if isinstance(raw.get("memory_policies"), dict) else {}
-    cfg["memory_policies"] = {str(k): _ints(v, POLICY_DEFAULT, 1) for k, v in policies.items() if str(k).strip()}
+    cfg["memory_policies"] = {str(k): _ints(v, {**POLICY_DEFAULT, **KIND_POLICIES.get(str(k), {})}, 1) for k, v in policies.items() if str(k).strip()}
     cfg["memory_policies"].setdefault("default", dict(POLICY_DEFAULT))
     for k, v in KIND_POLICIES.items():  # built-in kinds always exist; their values can be changed
         cfg["memory_policies"].setdefault(k, {**POLICY_DEFAULT, **v})
@@ -209,7 +213,7 @@ def conn() -> sqlite3.Connection:
     if "digested_seq" not in columns["sessions"] or "scope" not in columns["memories"]:
         c.close()
         raise RuntimeError(f"{DB} 是旧版数据库，请删除后重新扫描")
-    for table, column in (("events", "cwd"), ("digests", "projects")):
+    for table, column in (("events", "cwd"), ("digests", "projects"), ("memories", "certainty"), ("memories", "reviewed_at")):
         if column not in columns[table]:
             c.execute(f"ALTER TABLE {table} ADD COLUMN {column} TEXT")
     return c

@@ -84,6 +84,31 @@ class CoreTest(unittest.TestCase):
                    aliases={"M1": mid})
         self.assertEqual(mem.get(self.c, mid)["kind"], "user")
 
+    def test_review_keeps_revises_and_retires_under_the_same_rules(self):
+        made = {}
+        for key, origin in (("progress", "inferred"), ("explicit", "explicit"), ("practice", "inferred"), ("fine", "inferred")):
+            made[key] = mem.create_memory(self.c, "model", "add", None, content=key, origin=origin, last_confirmed_at=OLD, reviewed_at=None)
+        aliases = {f"M{i + 1}": mid for i, mid in enumerate(made.values())}
+        r = mem.apply_review(self.c, self.cfg, [
+            {"op": "retire", "id": "M1", "reason": "进度快照"},
+            {"op": "retire", "id": "M2", "reason": "说明文件里写过"},
+            {"op": "revise", "id": "M3", "kind": "practice", "certainty": "unconfirmed"},
+            {"op": "revise", "id": "M4", "content": "改写后的内容"},
+            {"op": "keep", "id": "M4"}, {"op": "retire", "id": "M4"}, {"op": "merge", "id": "M4"},
+        ], {"D1": session_input()}, aliases, None)
+        self.assertEqual((r["retire"], r["proposals"], r["revise"], r["kept"], len(r["rejected"])), (1, 1, 1, 1, 3))
+        get = lambda k: mem.get(self.c, made[k])
+        self.assertEqual(get("progress")["status"], "retired")
+        self.assertEqual(get("explicit")["status"], "active")  # an inferred retire of an explicit memory waits for the user
+        mem.apply_review(self.c, self.cfg, [{"op": "revise", "id": "M2", "content": "新内容", "evidence": [{"input": "D1", "quote": "以后都用中文回复"}]}],
+                         {"D1": {**session_input(), "user_text": ""}}, aliases, None)
+        pending = self.c.execute("SELECT op FROM proposals WHERE memory_id=? AND status='pending'", (made["explicit"],)).fetchall()
+        self.assertEqual([r[0] for r in pending], ["revise"])  # the newer proposal replaced the retire
+        self.assertEqual((get("practice")["kind"], get("practice")["certainty"], get("practice")["last_confirmed_at"]), ("practice", "unconfirmed", OLD))
+        self.assertEqual(get("fine")["content"], "fine")  # new content without evidence is rejected
+        self.assertTrue(all(get(k)["reviewed_at"] for k in made))
+        self.assertLess(mem.score(get("practice"), 1, self.cfg), mem.score(get("fine"), 1, self.cfg))
+
     def test_duplicate_add_becomes_confirm_and_sources_count_once(self):
         _, m = self.add()
         r, _ = self.add(content="始终用中文回复。")
@@ -223,7 +248,7 @@ log = pathlib.Path(sys.argv[1])
 with log.open("a") as f:
     f.write(json.dumps(prompt) + "\\n")
 replies = json.loads(log.with_name("reply.json").read_text()) if log.with_name("reply.json").exists() else {}
-stage = next((k for k, mark in (("digest", "会话写摘要"), ("consolidate", "维护一个 agent")) if mark in prompt), "")
+stage = next((k for k, mark in (("digest", "会话写摘要"), ("consolidate", "维护一个 agent"), ("review", "复查一个 agent")) if mark in prompt), "")
 if stage in replies:
     out = replies[stage]
 elif "你在为 coding-agent 会话写摘要" in prompt:
@@ -282,7 +307,7 @@ class PipelineTest(unittest.TestCase):
         with patch.object(pipeline, "run_agent", side_effect=observe):
             r = pipeline.run_pipeline()
         self.assertTrue(r["ok"], r)
-        self.assertEqual(pipeline.JOB["completed_steps"], ["lifecycle", "digest", "consolidate", "compact", "rollup"])
+        self.assertEqual(pipeline.JOB["completed_steps"], ["lifecycle", "digest", "consolidate", "review", "compact", "rollup"])
         self.assertEqual(pipeline.JOB["batch_counts"]["digest"], 1)
         self.assertEqual(pipeline.JOB["progress"]["digests"], 1)
         self.assertIsNone(pipeline.JOB["batch_started_at"])
@@ -358,6 +383,34 @@ class PipelineTest(unittest.TestCase):
         self.assertEqual(c.execute("SELECT COUNT(*) FROM digests").fetchone()[0], 1)
         self.assertEqual(c.execute("SELECT digested_seq FROM sessions").fetchone()[0], 7)
         self.assertIsNone(pipeline.digest_step(cfg, "manual"))
+        c.close()
+
+    def test_review_checks_memories_against_evidence_and_later_sessions(self):
+        self.write_session("s1", msg("user", "以后都用中文回复"), msg("user", "好"))
+        store.scan()
+        cfg = store.config()
+        pipeline.digest_step(cfg, "manual")
+        pipeline.consolidate_step(cfg, "manual")
+        c = store.conn()
+        m = c.execute("SELECT * FROM memories").fetchone()
+        self.assertEqual(pipeline.review_due(c, cfg), [])  # just written, so just judged
+        c.execute("UPDATE memories SET reviewed_at=NULL, kind='environment', origin='inferred'")
+        c.execute("INSERT INTO digests(session_id, project, from_seq, to_seq, ts_end, body, created_at) VALUES('claude:proj/s2', 'proj', 0, 1, ?, '后来改成英文回复', ?)",
+                  (adapters.now_iso(), adapters.now_iso()))
+        c.commit()
+        self.assertEqual(len(pipeline.review_due(c, cfg)), 1)
+        self.assertTrue(pipeline.should_review(c, cfg, "auto"))
+
+        (self.src / "reply.json").write_text(json.dumps({"review": {"ops": [{"op": "retire", "id": "M1", "reason": "后来改成英文", "evidence": [{"input": "D2", "quote": "后来改成英文回复"}]}]}}, ensure_ascii=False))
+        r = pipeline.review_step(cfg, "manual")
+        self.assertEqual((r["reviewed"], r["retire"]), (1, 1))
+        prompt = self.prompts()[-1]
+        self.assertIn("M1 [environment] global · 语言：始终用中文回复（最近确认 2026-10-01，推断）", prompt)
+        self.assertIn("证据：「以后都用中文回复」（D1）", prompt)
+        self.assertIn("### D2 · 会话摘要", prompt)
+        self.assertEqual(mem.get(c, m["id"])["status"], "retired")
+        self.assertIsNone(pipeline.review_step(cfg, "manual"))
+        self.assertFalse(pipeline.should_review(c, cfg, "auto"))
         c.close()
 
     def test_sessions_in_progress_wait(self):
