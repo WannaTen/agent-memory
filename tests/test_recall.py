@@ -1,0 +1,256 @@
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+
+os.environ.setdefault("AMH_DATA", tempfile.mkdtemp(prefix="amh-test-") + "/data")
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+import adapters  # noqa: E402
+import app  # noqa: E402
+import memory as mem  # noqa: E402
+import pipeline  # noqa: E402
+import recall  # noqa: E402
+import store  # noqa: E402
+
+
+def add(c, title, content, kind="user", scope="global", **fields):
+    return mem.create_memory(c, "test", "add", None, kind=kind, scope=scope, title=title, content=content, **fields)
+
+
+class RecallTest(unittest.TestCase):
+    def setUp(self):
+        shutil.rmtree(store.DATA, ignore_errors=True)
+        store.save_config({"sources": {}})
+        self.cfg = store.config()
+        self.c = store.conn()
+        self.lang = add(self.c, "默认用中文交流", "用户明确要求用中文交流")
+        self.proxy = add(self.c, "外网只能走代理", "容器只能经 127.0.0.1:18080 代理访问外网，其他出站全部丢弃", kind="environment")
+        self.compact = add(self.c, "压缩要走普通客户端路径", "agent 间消息里发 /compact 只会当成文字，真正压缩要走普通客户端路径",
+                           kind="practice", scope="project:paseo")
+        self.other = add(self.c, "AIHOT 高峰费用异常曾由时钟偏快导致", "宿主时钟快了 71 秒，请求闸门提前放行", kind="history", scope="project:AIHOT")
+        self.guess = add(self.c, "可能要换成 droid", "打算把摘要换成 droid 来跑", kind="works", scope="project:paseo", certainty="unconfirmed")
+
+    def tearDown(self):
+        self.c.close()
+
+    def call(self, **req):
+        return recall.call(self.c, self.cfg, req)
+
+    def test_brief_has_this_project_and_global_memories_and_names_the_others(self):
+        out = self.call(op="brief", project="paseo", session="s1")
+        text = out["text"]
+        self.assertTrue(text.startswith("<system-reminder>\n以下是 agent-memory-hub") and text.endswith("</system-reminder>"))
+        self.assertIn("自动提取的记忆，可能有用", text)
+        for mid in (self.lang, self.proxy, self.compact, self.guess):
+            self.assertIn(mid[:8], text)
+        self.assertNotIn(self.other[:8], text)
+        self.assertIn("AIHOT 1 条", text)
+        self.assertIn("〔未验证〕", text)
+        self.assertLess(text.index("## 关于用户"), text.index("## 环境"))
+        self.assertEqual(set(out["ids"]), {self.lang, self.proxy, self.compact, self.guess})
+        self.assertEqual(self.c.execute("SELECT COUNT(*) FROM recalls WHERE op='brief' AND session_id='s1'").fetchone()[0], 4)
+
+    def test_brief_budget_moves_the_rest_to_titles_and_skips_stale(self):
+        mem.update_memory(self.c, self.proxy, "test", "stale", None, status="stale")
+        self.cfg["recall"]["brief_chars"] = 60
+        out = self.call(op="brief", project="paseo")
+        self.assertIn("## 只列标题", out["text"])
+        self.assertEqual(len(out["ids"]), 1)
+        self.assertNotIn(self.proxy[:8], out["text"])
+
+    def test_brief_is_empty_when_off_or_for_the_pipelines_own_agent(self):
+        self.assertEqual(self.call(op="brief", cwd=str(store.AGENT_WORKDIR / "x"))["text"], "")
+        self.cfg["recall"]["enabled"] = False
+        self.assertEqual(self.call(op="brief", project="paseo")["text"], "")
+        self.assertEqual(self.c.execute("SELECT COUNT(*) FROM recalls").fetchone()[0], 0)
+
+    def test_prompt_adds_matching_memories_once_per_context(self):
+        prompt = "paseo 的压缩怎么触发？我在消息里发 /compact 好像没用"
+        first = self.call(op="prompt", project="paseo", session="s1", query=prompt)
+        self.assertEqual(first["ids"], [self.compact])
+        self.assertTrue(first["text"].startswith("<system-reminder>\n以下是 agent-memory-hub"))
+        self.assertEqual(self.call(op="prompt", project="paseo", session="s1", query=prompt)["ids"], [])
+        self.assertEqual(self.call(op="prompt", project="paseo", session="s1", query="提交")["ids"], [])
+        self.assertEqual(self.c.execute("SELECT COUNT(*) FROM recalls WHERE op='prompt'").fetchone()[0], 1)  # misses are not logged
+        # A new brief (after /clear or compaction) starts a fresh context; what it shows is not repeated.
+        self.call(op="brief", project="paseo", session="s1")
+        self.assertEqual(self.call(op="prompt", project="paseo", session="s1", query=prompt)["ids"], [])
+        self.assertEqual(self.call(op="prompt", project="paseo", session="s2", query=prompt)["ids"], [self.compact])
+        # Other projects' memories are only found by searching.
+        self.assertEqual(self.call(op="prompt", project="paseo", session="s3", query="AIHOT 高峰费用为什么异常")["ids"], [])
+
+    def test_search_show_and_flag(self):
+        out = self.call(op="search", query="高峰 费用", project="paseo")
+        self.assertEqual(out["ids"], [self.other])
+        self.assertIn("project:AIHOT", out["text"])
+        self.assertIn("没有找到", self.call(op="search", query="kubernetes")["text"])
+        self.assertIn("可信度", self.call(op="show", ids=[self.compact[:8]])["text"])
+        with self.assertRaises(KeyError):
+            self.call(op="show", ids=["zz"])
+        with self.assertRaises(ValueError):
+            self.call(op="flag", ids=[self.compact[:8]], query=" ")
+        self.call(op="flag", ids=[self.compact[:8]], query="现在 agent 消息里的 /compact 也能触发压缩", agent="claude")
+        self.assertIn("待复查", self.call(op="brief", project="paseo")["text"])
+        detail = mem.memory_detail(self.c, self.cfg, self.compact)
+        self.assertEqual((detail["flags"], len(detail["reports"])), (1, 1))
+        self.assertGreaterEqual(detail["recalled"], 2)
+
+    def test_flag_makes_a_memory_due_for_review_with_the_report(self):
+        now = store.now_iso()
+        self.c.execute("UPDATE memories SET reviewed_at=?", (now,))
+        self.assertEqual(pipeline.review_due(self.c, self.cfg), [])
+        self.call(op="flag", ids=[self.compact], query="/compact 现在可以用了")
+        due = pipeline.review_due(self.c, self.cfg)
+        self.assertEqual([m["id"] for m in due], [self.compact])
+        _, text, *_ = pipeline.build_review_batch(self.c, self.cfg, due)
+        self.assertIn("agent 报告", text)
+        self.assertIn("/compact 现在可以用了", text)
+        later = mem.iso_days_before(store.now_iso(), -1 / 86400)  # reviewed a second after the report
+        self.c.execute("UPDATE memories SET reviewed_at=? WHERE id=?", (later, self.compact))
+        self.assertEqual(pipeline.review_due(self.c, self.cfg), [])
+
+    def test_preview_is_not_logged_and_deleting_a_memory_drops_its_log(self):
+        self.call(op="brief", project="paseo", preview=True)
+        self.assertEqual(self.c.execute("SELECT COUNT(*) FROM recalls").fetchone()[0], 0)
+        self.call(op="show", ids=[self.lang])
+        mem.purge_memory(self.c, self.lang)
+        self.assertEqual(self.c.execute("SELECT COUNT(*) FROM recalls WHERE memory_id=?", (self.lang,)).fetchone()[0], 0)
+
+    def test_deleted_and_archived_memories_become_lessons_for_the_model(self):
+        mem.user_action(self.c, self.compact, "delete")
+        mem.user_action(self.c, self.guess, "archive")
+        self.assertIsNone(mem.get(self.c, self.compact))
+        lessons = mem.rejected_by_user(self.c, {"global", "project:paseo"})
+        self.assertEqual({(r["title"], r["how"]) for r in lessons}, {("压缩要走普通客户端路径", "删除"), ("可能要换成 droid", "归档")})
+        self.assertEqual(mem.rejected_by_user(self.c, {"project:AIHOT"}), [])
+        self.assertEqual([r["id"] for r in mem.list_memories(self.c, self.cfg, "deleted")], [self.compact])
+        mem.user_action(self.c, self.guess, "restore")
+        self.assertEqual([r["how"] for r in mem.rejected_by_user(self.c)], ["删除"])
+        text = pipeline.rejected_context(self.c, {"global", "project:paseo"})
+        self.assertIn("压缩要走普通客户端路径", text)
+        self.assertIn("删除于", text)
+        mem.forget_deleted(self.c, self.compact)
+        self.assertEqual(pipeline.rejected_context(self.c, {"global", "project:paseo"}), "（无）")
+
+    def test_injected_memory_is_not_indexed_again(self):
+        text, _ = recall.brief(self.c, self.cfg, "paseo")
+        self.assertEqual(adapters.clean_user_text(text + "\n帮我看看这个报错"), "帮我看看这个报错")
+
+    def test_terms_pair_chinese_characters_and_keep_words(self):
+        self.assertEqual(recall.terms("Service-Console 启动命令"), {"service-console", "启动", "动命", "命令"})
+
+
+class ClientTest(unittest.TestCase):
+    """amh.py as the agents run it: a separate process talking to a live server."""
+
+    @classmethod
+    def setUpClass(cls):
+        shutil.rmtree(store.DATA, ignore_errors=True)
+        store.save_config({"sources": {}})
+        c = store.conn()
+        add(c, "默认用中文交流", "用户明确要求用中文交流")
+        c.commit()
+        c.close()
+        cls.server = ThreadingHTTPServer(("127.0.0.1", 0), app.Handler)
+        threading.Thread(target=cls.server.serve_forever, daemon=True).start()
+        cls.url = f"http://127.0.0.1:{cls.server.server_address[1]}"
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.shutdown()
+
+    def setUp(self):
+        self.home = Path(tempfile.mkdtemp(prefix="amh-home-"))
+        self.env = {**os.environ, "HOME": str(self.home), "CLAUDE_CONFIG_DIR": str(self.home / ".claude"),
+                    "CODEX_HOME": str(self.home / ".codex"), "XDG_CONFIG_HOME": str(self.home / ".config"), "PATH": "/usr/bin:/bin"}
+        self.env.pop("AMH_URL", None)
+        self.env.pop("AMH_RECALL", None)
+
+    def amh(self, *args, stdin="", env=None):
+        return subprocess.run([sys.executable, str(ROOT / "amh.py"), *args], input=stdin, text=True, capture_output=True,
+                              env={**self.env, **(env or {})}, timeout=30)
+
+    def test_hook_injects_the_brief_and_stays_quiet_on_failure(self):
+        event = json.dumps({"hook_event_name": "SessionStart", "session_id": "x", "cwd": "/w/proj", "source": "startup"})
+        out = self.amh("--url", self.url, "hook", "--agent", "claude", stdin=event)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        hook = json.loads(out.stdout)["hookSpecificOutput"]
+        self.assertEqual(hook["hookEventName"], "SessionStart")
+        self.assertIn("默认用中文交流", hook["additionalContext"])
+        for args, env in ((["--url", "http://127.0.0.1:9"], None), (["--url", self.url], {"AMH_RECALL": "off"})):
+            out = self.amh(*args, "hook", stdin=event, env=env)
+            self.assertEqual((out.returncode, out.stdout), (0, ""))
+        self.assertEqual(self.amh("--url", self.url, "hook", stdin="not json").returncode, 0)
+
+    def test_commands_report_errors(self):
+        self.assertIn("默认用中文交流", self.amh("--url", self.url, "search", "中文").stdout)
+        out = self.amh("--url", self.url, "show", "zz")
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("不是记忆编号", out.stderr)
+        self.assertIn("连不上", self.amh("--url", "http://127.0.0.1:9", "search", "x").stderr)
+
+    def test_install_keeps_other_hooks_is_idempotent_and_uninstalls_cleanly(self):
+        claude = self.home / ".claude"
+        claude.mkdir()
+        theirs = {"matcher": "", "hooks": [{"type": "command", "command": "paseo hooks claude UserPromptSubmit"}]}
+        (claude / "settings.json").write_text(json.dumps({"theme": "dark", "hooks": {"UserPromptSubmit": [theirs]}}))
+        (self.home / ".codex").mkdir()
+        for _ in range(2):
+            out = self.amh("install", "--url", self.url)
+            self.assertEqual(out.returncode, 0, out.stderr)
+        settings = json.loads((claude / "settings.json").read_text())
+        self.assertEqual(settings["theme"], "dark")
+        self.assertEqual(settings["hooks"]["UserPromptSubmit"][0], theirs)
+        self.assertEqual([len(settings["hooks"][e]) for e in ("SessionStart", "UserPromptSubmit")], [1, 2])
+        self.assertTrue((claude / "settings.json.amh-backup").exists())
+        self.assertIn("hook --agent codex", (self.home / ".codex/hooks.json").read_text())
+        self.assertFalse((self.home / ".factory").exists())  # droid is not on this machine
+        skill = (claude / "skills/agent-memory/SKILL.md").read_text()
+        self.assertTrue(skill.startswith("---\nname: agent-memory\n"))
+        self.assertIn(str(self.home / ".local/bin/amh") + " search", skill)  # ~/.local/bin is not on PATH here
+        self.assertEqual(json.loads((self.home / ".config/agent-memory-hub/client.json").read_text())["url"], self.url)
+        wrapper = self.home / ".local/bin/amh"
+        out = subprocess.run([str(wrapper), "search", "中文"], text=True, capture_output=True, env=self.env, timeout=30)
+        self.assertIn("默认用中文交流", out.stdout)  # the saved URL is used
+        self.assertIn("claude：hooks SessionStart、UserPromptSubmit；skill " + str(claude / "skills/agent-memory/SKILL.md"), self.amh("status").stdout)
+
+        self.assertEqual(self.amh("uninstall").returncode, 0)
+        settings = json.loads((claude / "settings.json").read_text())
+        self.assertEqual(settings["hooks"], {"UserPromptSubmit": [theirs]})
+        self.assertFalse((claude / "skills/agent-memory").exists())
+        self.assertFalse(wrapper.exists())
+
+    def test_install_shares_a_skill_in_agents_skills_and_survives_read_only_folders(self):
+        for d in (".claude", ".codex", ".factory"):
+            (self.home / d).mkdir()
+        (self.home / ".codex/skills").mkdir()
+        self.assertEqual(self.amh("install", "--url", self.url).returncode, 0)
+        self.assertTrue((self.home / ".codex/skills/agent-memory/SKILL.md").exists())
+        shared = self.home / ".agents/skills/agent-memory"
+        shared.mkdir(parents=True)
+        (shared / "SKILL.md").write_text(self.amh("skill").stdout)
+        shutil.rmtree(self.home / ".claude/skills/agent-memory")
+        (self.home / ".claude/skills").chmod(0o555)  # like a read-only mount
+        try:
+            out = self.amh("install", "--url", self.url)
+        finally:
+            (self.home / ".claude/skills").chmod(0o755)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertFalse((self.home / ".codex/skills/agent-memory").exists())
+        self.assertFalse((self.home / ".factory/skills/agent-memory").exists())
+        self.assertIn("共用", out.stdout)
+        self.assertIn("不可写，没装上", out.stdout)
+        self.assertIn("agent-memory/SKILL.md", out.stdout)
+        self.assertIn(f"codex：hooks SessionStart、UserPromptSubmit；skill {shared / 'SKILL.md'}", self.amh("status").stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()

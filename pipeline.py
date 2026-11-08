@@ -45,14 +45,14 @@ DIGEST_PROMPT = MEMORY_AGENT_MARK + """
   - 环境：这次了解到的机器、服务、工具、账号、目录用途等情况
   - 遗留：没完成或等用户决定的事
   - 用户原话：用户明确表达的要求、偏好、纠正或决定，用「」逐字引用用户消息里的原文，不改写、不拼接
-  没有内容的项省略。不要写入密钥、密码、token，也不写健康、财务、行踪、家庭、身份等个人隐私。
+  没有内容的项省略。助手复述的已有记忆（来自 agent-memory）不算新信息，除非这次会话证实或推翻了它。不要写入密钥、密码、token，也不写健康、财务、行踪、家庭、身份等个人隐私。
 
 只输出 JSON：{"digests":[{"session":"S1","project":"项目名","skip":false,"digest":"..."}]}
 """
 
 # What each built-in kind holds; the consolidation prompt lists them.
 KIND_GUIDE = {
-    "user": "关于用户：明确的要求和偏好、做事的方式、长期在追求的目标，以及常被 agent 误解的地方",
+    "user": "关于用户：用户本人跨任务都成立的做事方式和偏好（怎么沟通、怎么协作、对 agent 的通用要求）、长期在追求的目标，以及 agent 常误解用户的地方。某个产品或项目要做什么、应该怎么设计，不是关于用户，记到 works 或 history",
     "environment": "环境：机器和它们之间的连接，什么服务在哪里跑、什么版本，可用的 agent、工具和账号，额度限制，环境对操作的反应",
     "works": "项目：每个项目是什么、为什么存在、处在什么阶段（在做、搁置、放弃、只是参考），项目之间的关系（副本、依赖、取代），大的或别人的代码库里难找的入口",
     "history": "经历：做过的决定和理由、否定过的方案、方向的转变、实验和调研的结论及其所在位置",
@@ -74,6 +74,13 @@ RECORD_GUIDE = """
 - 一次性问答的答案本身；问题透露出的长期兴趣可以记
 - 只对那一次有意义的过程细节
 - 助手提出而用户没有采纳的建议
+- 产品需求和设计本身：某个项目要实现什么、界面和功能应该怎样，已经写进代码、文档或配置的不记；还没写下来的设计决定记为 history，项目的定位记为 works，都不要记成 user
+- 用户删除或归档过的同类内容（见“用户删除或归档过的记忆”），除非之后的会话里用户明确重新提出
+
+分清 user 和一次性的决定：
+- 用户在某次任务里否定一个提议、纠正一个方向，说明的是那一次的决定，最多记为那个项目的 history。只有用户说了“以后都”“每次”“默认”这类话，或者同样的要求在不同任务里反复出现，才记为 user。
+- 记忆不能比证据说得更宽：一句针对具体问题的话不能概括成普遍原则，在一个项目里说的话不能变成全局要求。
+- 名字和术语照证据原样写，不要换成你以为的全称或别的名字。
 
 kind 只能是下面之一：
 {kinds}
@@ -87,7 +94,7 @@ kind 只能是下面之一：
 
 CONSOLIDATE_PROMPT = MEMORY_AGENT_MARK + """
 你在维护一个 agent 对这套系统的长期记忆：它在这里工作，要越来越熟悉这里的环境、项目、做事方式和一起工作的用户。
-下面是已有的相关记忆（M 开头）、agent 已经会读到的说明文件，以及新的会话摘要（D 开头）。
+下面是已有的相关记忆（M 开头）、用户删除或归档过的记忆、agent 已经会读到的说明文件，以及新的会话摘要（D 开头）。
 """ + RECORD_GUIDE + """
 根据输入输出对记忆的操作：
 - add：新的、值得长期记住的信息。
@@ -114,7 +121,7 @@ CONSOLIDATE_PROMPT = MEMORY_AGENT_MARK + """
 
 REVIEW_PROMPT = MEMORY_AGENT_MARK + """
 你在复查一个 agent 对这套系统的长期记忆：它在这里工作，要越来越熟悉这里的环境、项目、做事方式和一起工作的用户。记错的东西比没记更糟，它会让 agent 在出错时怀疑自己而不是怀疑记忆。
-下面是要复查的记忆（M 开头，附当初的证据）、agent 已经会读到的说明文件，以及相关的会话摘要（D 开头，包括证据所在的摘要和之后的新会话）。
+下面是要复查的记忆（M 开头，附当初的证据）、用户删除或归档过的记忆、agent 已经会读到的说明文件，以及相关的会话摘要（D 开头，包括证据所在的摘要和之后的新会话）。
 """ + RECORD_GUIDE + """
 对每条记忆给出一个操作：
 - keep：仍然成立、值得记，分类和写法也没问题。
@@ -123,6 +130,9 @@ REVIEW_PROMPT = MEMORY_AGENT_MARK + """
 规则：
 - 之后的会话和记忆矛盾时，以较新的为准。
 - 拿不准是否还成立时选 keep 或 revise，并把 certainty 标为 unconfirmed，不要直接 retire。
+- kind 不对的改 kind：产品需求和设计决定从 user 改为 history 或 works；已经实现、写进代码或文档的，或者后来被推翻的，retire。
+- 和“用户删除或归档过的记忆”是同一类内容的，retire，reason 写明和哪条同类。
+- 带“agent 报告”的记忆，是有 agent 在用它时发现和现场不符。报告是线索，不是证据：会话摘要能证实时 revise 或 retire；证实不了时至少把 certainty 标为 unconfirmed，并在 reason 里说明。
 - evidence 的 quote 逐字摘自所引用的输入；origin 规则与写入时相同：证据是用户原话且没有超出原话的意思为 explicit，否则为 inferred。
 
 只输出 JSON：
@@ -393,6 +403,15 @@ def instruction_context(c, cfg, projects) -> str:
     return "\n\n".join(out) or "（无）"
 
 
+def rejected_context(c, scopes) -> str:
+    rows = mem.rejected_by_user(c, scopes)
+    return "\n".join(f"- [{r['kind']}] {r['scope']} · {r['title']}：{clip(r['content'] or '', 200)}（{r['how']}于 {(r['deleted_at'] or '')[:10]}）"
+                     for r in rows) or "（无）"
+
+
+REJECTED_NOTE = "用户亲手删掉或归档的记忆，说明这类内容不该记，或者已经不成立。\n"
+
+
 def memory_context(c, cfg, scopes):
     """Live memories in the given scopes, labelled M1..Mn, within MEMORY_CONTEXT_CHARS."""
     aliases, lines, used = {}, [], 0
@@ -435,7 +454,8 @@ def consolidate_step(cfg, trigger) -> dict | None:
         scopes = {"global"} | {f"project:{p}" for it in picked for p in it["projects"]}
         mem_aliases, mem_text = memory_context(c, cfg, sorted(scopes))
         prompt = (stage_prompt(cfg, "consolidate", CONSOLIDATE_PROMPT.replace("{kinds}", kind_list(cfg), 1))
-                  + "\n## 已有记忆\n" + mem_text + "\n\n## 已有说明文件\n" + instruction_context(c, cfg, {p for it in picked for p in it["projects"]})
+                  + "\n## 已有记忆\n" + mem_text + "\n\n## 用户删除或归档过的记忆\n" + REJECTED_NOTE + rejected_context(c, scopes)
+                  + "\n\n## 已有说明文件\n" + instruction_context(c, cfg, {p for it in picked for p in it["projects"]})
                   + "\n\n## 输入\n" + "\n\n".join(blocks))
 
         def work(bid):
@@ -466,12 +486,13 @@ def should_consolidate(c, cfg, trigger) -> bool:
 # ---- 3. review ---------------------------------------------------------------------------
 
 def review_due(c, cfg, now=None) -> list:
-    """Live, unpinned memories whose kind's review_after_days has passed since they were last reviewed;
-    never-reviewed ones first, then the longest unreviewed."""
+    """Live, unpinned memories an agent reported as wrong since their last review, or whose kind's
+    review_after_days has passed; reported ones first, then never-reviewed, then the longest unreviewed."""
     now = now or now_iso()
+    flagged = mem.flagged_ids(c)
     due = [m for m in c.execute("SELECT * FROM memories WHERE status IN ('active','stale') AND pinned=0")
-           if not m["reviewed_at"] or mem.days_between(m["reviewed_at"], now) >= mem.policy(cfg, m["kind"])["review_after_days"]]
-    return sorted(due, key=lambda m: (m["reviewed_at"] or "", m["scope"]))
+           if m["id"] in flagged or not m["reviewed_at"] or mem.days_between(m["reviewed_at"], now) >= mem.policy(cfg, m["kind"])["review_after_days"]]
+    return sorted(due, key=lambda m: (m["id"] not in flagged, m["reviewed_at"] or "", m["scope"]))
 
 
 def should_review(c, cfg, trigger) -> bool:
@@ -518,6 +539,8 @@ def build_review_batch(c, cfg, memories):
         notes += [{"confirmed": "已验证", "unconfirmed": "未验证"}[m["certainty"]]] if m["certainty"] else []
         notes += ["已过期"] if m["status"] == "stale" else []
         lines.append(f"{alias} [{m['kind']}] {m['scope']} · {m['title']}：{m['content']}（{'，'.join(notes)}）")
+        for f in c.execute("SELECT * FROM recalls WHERE op='flag' AND memory_id=? AND at>=? ORDER BY at", (m["id"], m["reviewed_at"] or "")):
+            lines.append(f"  agent 报告（{(f['at'] or '')[:10]} {f['agent'] or '-'}，用这条记忆时发现）：{clip(f['query'], 300)}")
         for e in c.execute("SELECT * FROM evidence WHERE memory_id=? ORDER BY observed_at", (m["id"],)).fetchall():
             where = ""
             if e["source_kind"] == "session":
@@ -544,7 +567,9 @@ def review_step(cfg, trigger) -> dict | None:
             return None
         aliases, mem_text, inputs, blocks, projects = build_review_batch(c, cfg, due)
         prompt = (stage_prompt(cfg, "review", REVIEW_PROMPT.replace("{kinds}", kind_list(cfg), 1))
-                  + "\n## 要复查的记忆\n" + mem_text + "\n\n## 已有说明文件\n" + instruction_context(c, cfg, projects)
+                  + "\n## 要复查的记忆\n" + mem_text
+                  + "\n\n## 用户删除或归档过的记忆\n" + REJECTED_NOTE + rejected_context(c, {"global"} | {f"project:{p}" for p in projects})
+                  + "\n\n## 已有说明文件\n" + instruction_context(c, cfg, projects)
                   + "\n\n## 会话摘要\n" + ("\n\n".join(blocks) or "（无）"))
 
         def work(bid):

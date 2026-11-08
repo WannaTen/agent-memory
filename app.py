@@ -14,6 +14,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import memory as mem
 import pipeline
+import recall
 from store import ROOT, config, conn, instruction_docs, scan, update_config
 
 WEB = ROOT / "web" / "index.html"
@@ -153,6 +154,8 @@ class Handler(BaseHTTPRequestHandler):
             "/api/rollups": lambda: with_conn(lambda c: [dict(r) for r in c.execute("SELECT * FROM rollups ORDER BY period_start DESC LIMIT 100")]),
             "/api/config": lambda: config(),
             "/api/agent-memory": lambda: with_conn(agent_memory),
+            "/api/recalls": lambda: with_conn(lambda c: {"calls": recall.recent(c, min(500, int(q.get("limit") or 100))),
+                                                         "projects": recall.projects(c), "amh": str(ROOT / "amh.py")}),
         }
         if url.path == "/":
             return self.reply(WEB.read_bytes(), ctype="text/html")
@@ -183,8 +186,10 @@ class Handler(BaseHTTPRequestHandler):
                                         {"started": False, "reason": "unchanged"}),
             "/api/memory/action": lambda: with_conn(lambda c: mem.user_action(c, body.get("id"), body.get("action"), body.get("title"),
                                                                               body.get("content")) or {"ok": True}, commit=True),
+            "/api/memory/forget-deleted": lambda: with_conn(lambda c: mem.forget_deleted(c, str(body.get("id") or "")) or {"ok": True}, commit=True),
             "/api/proposal": lambda: with_conn(lambda c: mem.resolve_proposal(c, body.get("id"), bool(body.get("accept"))) or {"ok": True},
                                                commit=True),
+            "/api/recall": lambda: with_conn(lambda c: recall.call(c, config(), body), commit=True),
             "/api/session/delete": lambda: with_conn(lambda c: {"ok": True, **mem.delete_session(c, str(body.get("id") or ""))}, commit=True),
         }
         if self.path in routes:

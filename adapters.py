@@ -42,6 +42,7 @@ INJECTED_PREFIXES = (
     "# AGENTS.md instructions", "<environment_context>", "<user_instructions>",
     "<permissions instructions>", "<turn_aborted>",
 )
+# system-reminder also wraps what agent-memory-hub itself injects (recall.py); indexing it would let memories confirm themselves.
 INJECTED_BLOCKS = re.compile(r"<(system-reminder|environment_context)>.*?</\1>", re.S)
 
 # Arguments that best describe a tool call, in order of preference.

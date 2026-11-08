@@ -53,6 +53,8 @@ python3 app.py
 
 然后点“立即扫描”，再点“更新记忆”。
 
+最后让 agent 用上记忆：在 agent 运行的那个环境里执行一次 `python3 <项目目录>/amh.py install --url http://127.0.0.1:8765`（“调用”页上有现成的命令），新开的会话就会自动带上记忆。Codex 还要在 `/hooks` 里信任一次。
+
 ## 5. 常驻运行
 
 下面三种任选一种。都要注意一点：后台服务拿不到你在终端里的 `PATH`，找不到 `claude`、`codex` 时，记忆更新会报错。所以要在服务配置里写明 `PATH`，先用 `which codex claude` 查一下它们装在哪里。
@@ -128,7 +130,7 @@ journalctl --user -u agent-memory-hub -f
 
 ### 在 cc-portable 容器里
 
-参照本机的做法，在 cc-portable 目录下的 `compose.override.yaml` 里加一个 `memory-hub` 服务，然后在宿主上执行 `docker compose up -d memory-hub`。它和 dev 共用 HOME 卷，能读到所有会话，用的也是 dev 里已登录的 agent。容器里要监听 `0.0.0.0`，端口要在 4000–4099 范围内。
+参照本机的做法，在 cc-portable 目录下的 `compose.override.yaml` 里加一个 `memory-hub` 服务，然后在宿主上执行 `docker compose up -d memory-hub`。它和 dev 共用 HOME 卷，能读到所有会话，用的也是 dev 里已登录的 agent。容器里要监听 `0.0.0.0`，端口要在 4000–4099 范围内。各容器共用网络和 HOME，所以在 dev 容器里执行一次 `amh.py install --url http://127.0.0.1:4000`，所有容器里的 agent 都能用上。
 
 ## 6. 数据、迁移和升级
 

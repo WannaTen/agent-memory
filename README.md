@@ -63,7 +63,33 @@ codex exec --skip-git-repo-check --ephemeral --sandbox read-only --color never -
    - 每周整理重复条目。
    - 按周、按月汇总摘要。
    - 过期、归档、清除按策略表自动进行。
-3. **审核**：UI 里可以固定、编辑、归档、删除记忆，查看每条的证据和历史，审批模型对固定或明确表达过的记忆提出的修改；删除会话会连同摘要和证据一起忘掉。`GET /api/memories/export?scope=<scope>` 导出 Markdown（怎么用记忆还在设计中）。
+3. **审核**：UI 里可以固定、编辑、归档、删除记忆，查看每条的证据和历史，审批模型对固定或明确表达过的记忆提出的修改；删除会话会连同摘要和证据一起忘掉。`GET /api/memories/export?scope=<scope>` 导出 Markdown。
+4. **使用**：见下一节。
+
+## 让 agent 用上记忆
+
+在 agent 运行的地方执行一次（地址换成 hub 的实际地址；“调用”页上有现成的命令）：
+
+```bash
+python3 /path/to/agent-memory-hub/amh.py install --url http://127.0.0.1:8765
+```
+
+它给本机有的 Claude Code、Codex、Droid 各装两个 hook 和一个 `agent-memory` skill，并把 `amh` 命令放进 `~/.local/bin`：
+
+| 时机 | 机制 | 内容 |
+|---|---|---|
+| 会话开始、`/clear`、压缩之后 | `SessionStart` hook，自动 | 简报：关于你、环境、当前项目、做法的重要条目全文，其余只列标题，再列出别的项目有多少条 |
+| 每条用户消息 | `UserPromptSubmit` hook，自动 | 和这条消息明显相关、这个会话里还没给过的记忆，最多 3 条，没有就什么都不加 |
+| agent 觉得需要时 | skill + `amh search / show / brief / flag` | 查找、看全文和来源、看别的项目、报告和现场不符的记忆 |
+
+- hub 没开或出错时 hook 什么都不输出，不影响 agent。hub 自己调用模型时设置 `AMH_RECALL=off`，不会把记忆注入到整理记忆的模型里。
+- Codex 只运行信任过的 hook：装完在 Codex 里打开一次 `/hooks` 信任它们。
+- `amh status` 看安装情况，`amh uninstall` 全部移除；改过的配置文件第一次修改前备份为 `*.amh-backup`。
+- skill 目录不可写时（cc-portable 把宿主的 `AGENT_SKILLS_DIR` 只读挂成 `~/.claude/skills` 和 `~/.agents/skills`），install 会跳过它并提示：在宿主上执行 `amh skill > <目录>/agent-memory/SKILL.md`。`~/.agents/skills` 里有这份 skill 时，Codex 和 Droid 直接读它，不再各装一份。
+- “调用”页可以预览每个项目的简报、试搜索，看 agent 最近调用了什么；Settings 里的 Recall 一节调整注入的长度和阈值，或者关掉注入。
+- 被 `amh flag` 报告的记忆会在下一次复查时优先处理，复查的模型能看到报告内容。
+
+规则细节见 [docs/memory-design.md](docs/memory-design.md#6-使用)。
 
 改了摘要提示词之后，可以在设置里点 **重新摘要近期会话**（`POST /api/redigest`）：删除 `summarize_since_days` 内会话的旧摘要，下次更新记忆时按当前提示词重写。记忆和证据不受影响，因为证据指向会话行号而不是摘要。
 

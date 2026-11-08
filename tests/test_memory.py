@@ -408,6 +408,7 @@ class PipelineTest(unittest.TestCase):
         self.assertIn("M1 [environment] global · 语言：始终用中文回复（最近确认 2026-10-01，推断）", prompt)
         self.assertIn("证据：「以后都用中文回复」（D1）", prompt)
         self.assertIn("### D2 · 会话摘要", prompt)
+        self.assertIn("## 用户删除或归档过的记忆\n", prompt)
         self.assertEqual(mem.get(c, m["id"])["status"], "retired")
         self.assertIsNone(pipeline.review_step(cfg, "manual"))
         self.assertFalse(pipeline.should_review(c, cfg, "auto"))

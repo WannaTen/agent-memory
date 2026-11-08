@@ -61,6 +61,15 @@ PIPELINE_DEFAULT = {
     "purge_after_days": 180,
 }
 
+# How memories are handed to agents; see docs/memory-design.md ("使用").
+RECALL_DEFAULT = {
+    "enabled": True,
+    "brief_chars": 2400,        # session start: memories shown in full, within this many characters
+    "index_chars": 800,         # ... then titles only
+    "prompt_hits": 3,           # per user message: at most this many more memories that match it
+    "prompt_min_score": 6,      # ... and only when they match this well
+}
+
 DEFAULT = {
     "scan_interval_minutes": 15,
     "auto_memory": False,
@@ -75,6 +84,7 @@ DEFAULT = {
     "summarize_since_days": 14,
     "trim": dict(TRIM_DEFAULT),
     "pipeline": dict(PIPELINE_DEFAULT),
+    "recall": dict(RECALL_DEFAULT),
     "memory_policies": {"default": dict(POLICY_DEFAULT), **{k: {**POLICY_DEFAULT, **v} for k, v in KIND_POLICIES.items()}},
     "instruction_files": list(INSTRUCTION_FILES),
     "sources": {
@@ -90,7 +100,7 @@ DEFAULT = {
 # (key, minimum) for integer settings; invalid values fall back to the default.
 INT_SETTINGS = [("scan_interval_minutes", 1), ("memory_agent_timeout_seconds", 10), ("summarize_since_days", 0)]
 INT_TRIM = [("message_chars", 200), ("tool_call_chars", 0), ("tool_error_chars", 0)]
-NESTED = ("trim", "pipeline", "memory_policies", "sources")
+NESTED = ("trim", "pipeline", "recall", "memory_policies", "sources")
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS source_snapshots(source TEXT PRIMARY KEY, fingerprint TEXT NOT NULL);
@@ -117,11 +127,17 @@ CREATE TABLE IF NOT EXISTS rollups(id INTEGER PRIMARY KEY AUTOINCREMENT, period 
   session_ids TEXT, batch_id INTEGER, created_at TEXT, UNIQUE(period, period_start, project));
 CREATE TABLE IF NOT EXISTS batches(id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT, trigger TEXT, started_at TEXT, finished_at TEXT,
   status TEXT, stats TEXT, error TEXT, output TEXT);
+CREATE TABLE IF NOT EXISTS deleted_memories(id TEXT PRIMARY KEY, kind TEXT, scope TEXT, title TEXT, content TEXT, origin TEXT,
+  deleted_at TEXT);
+CREATE TABLE IF NOT EXISTS recalls(id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT, op TEXT, agent TEXT, session_id TEXT, project TEXT,
+  query TEXT, memory_id TEXT);
 CREATE INDEX IF NOT EXISTS event_session ON events(session_id, seq, sub);
 CREATE INDEX IF NOT EXISTS session_updated ON sessions(updated_at);
 CREATE INDEX IF NOT EXISTS digest_pending ON digests(consumed_at, session_id);
 CREATE INDEX IF NOT EXISTS memory_scope ON memories(status, scope);
 CREATE INDEX IF NOT EXISTS evidence_ref ON evidence(ref);
+CREATE INDEX IF NOT EXISTS recall_memory ON recalls(memory_id, op);
+CREATE INDEX IF NOT EXISTS recall_session ON recalls(session_id, at);
 """
 
 SCAN_LOCK = threading.Lock()
@@ -156,6 +172,7 @@ def normalize(raw: dict) -> dict:
     for k, lo in INT_TRIM:
         cfg["trim"][k] = _int(cfg["trim"][k], TRIM_DEFAULT[k], lo)
     cfg["pipeline"] = _ints(raw.get("pipeline"), PIPELINE_DEFAULT)
+    cfg["recall"] = _ints(raw.get("recall"), RECALL_DEFAULT)
     policies = raw.get("memory_policies") if isinstance(raw.get("memory_policies"), dict) else {}
     cfg["memory_policies"] = {str(k): _ints(v, {**POLICY_DEFAULT, **KIND_POLICIES.get(str(k), {})}, 1) for k, v in policies.items() if str(k).strip()}
     cfg["memory_policies"].setdefault("default", dict(POLICY_DEFAULT))
@@ -196,7 +213,7 @@ def update_config(patch: dict) -> dict:
                     cfg["sources"].pop(name, None)
                 elif isinstance(spec, dict) and str(name).strip():
                     cfg["sources"][str(name).strip()] = spec
-        elif k in ("trim", "pipeline") and isinstance(v, dict):
+        elif k in ("trim", "pipeline", "recall") and isinstance(v, dict):
             cfg[k].update(v)
         elif k in DEFAULT:
             cfg[k] = v

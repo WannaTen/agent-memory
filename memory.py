@@ -121,7 +121,7 @@ def add_evidence(c, mid, e, op, batch_id) -> bool:
 
 
 def purge_memory(c, mid):
-    for table in ("evidence", "memory_versions", "proposals"):
+    for table in ("evidence", "memory_versions", "proposals", "recalls"):
         c.execute(f"DELETE FROM {table} WHERE memory_id=?", (mid,))
     for col in ("supersedes", "superseded_by", "merged_into"):
         c.execute(f"UPDATE memories SET {col}=NULL WHERE {col}=?", (mid,))
@@ -446,6 +446,9 @@ def user_action(c, mid, action, title=None, content=None):
     if not m:
         raise KeyError(mid)
     if action == "delete":
+        # Evidence goes, but what was deleted stays as a lesson for the model; see rejected_by_user.
+        c.execute("INSERT OR REPLACE INTO deleted_memories(id, kind, scope, title, content, origin, deleted_at) VALUES(?,?,?,?,?,?,?)",
+                  (m["id"], m["kind"], m["scope"], m["title"], m["content"], m["origin"], now_iso()))
         return purge_memory(c, mid)
     if action == "pin":
         fields = {"pinned": 1, **({"status": "active", "last_confirmed_at": now_iso()} if m["status"] not in LIVE else {})}
@@ -460,6 +463,22 @@ def user_action(c, mid, action, title=None, content=None):
     else:
         raise ValueError(f"unknown action {action!r}")
     update_memory(c, mid, "user", action, None, **fields)
+
+
+def rejected_by_user(c, scopes=None, limit=30) -> list[dict]:
+    """What the user deleted or archived by hand, newest first: the model should not record such things again."""
+    rows = [{**dict(r), "how": "删除"} for r in c.execute("SELECT * FROM deleted_memories")]
+    rows += [{**dict(r), "deleted_at": r["status_changed_at"], "how": "归档"} for r in c.execute(
+        """SELECT m.* FROM memories m WHERE m.status='archived' AND EXISTS(SELECT 1 FROM memory_versions v WHERE v.memory_id=m.id
+           AND v.actor='user' AND v.op='archive' AND v.created_at>=m.status_changed_at)""")]
+    if scopes is not None:
+        rows = [r for r in rows if r["scope"] in scopes]
+    return sorted(rows, key=lambda r: r["deleted_at"] or "", reverse=True)[:limit]
+
+
+def forget_deleted(c, mid):
+    """Drop a deleted memory from the lessons, e.g. when it was deleted by mistake."""
+    c.execute("DELETE FROM deleted_memories WHERE id=?", (mid,))
 
 
 def resolve_proposal(c, pid, accept: bool):
@@ -502,6 +521,10 @@ def delete_session(c, sid) -> dict:
 
 def list_memories(c, cfg, status="active", q="", scope="", limit=500, kind="") -> list[dict]:
     sql, args = "SELECT * FROM memories WHERE 1=1", []
+    if status == "deleted":
+        rows = [r for r in rejected_by_user(c, limit=limit) if r["how"] == "删除"]
+        return [r for r in rows if (not kind or r["kind"] == kind) and (not scope or r["scope"] == scope)
+                and (not q or q in (r["title"] or "") + (r["content"] or ""))]
     if status == "archived":
         sql += f" AND status IN ({','.join('?' * len(ARCHIVED))})"
         args += ARCHIVED
@@ -521,8 +544,22 @@ def list_memories(c, cfg, status="active", q="", scope="", limit=500, kind="") -
     out = []
     for m in c.execute(sql + " ORDER BY pinned DESC, last_confirmed_at DESC LIMIT ?", (*args, limit)):
         n = source_count(c, m["id"])
-        out.append({**dict(m), "sources": n, "score": score(m, n, cfg, now)})
+        out.append({**dict(m), "sources": n, "score": score(m, n, cfg, now), **recall_counts(c, m["id"])})
     return out
+
+
+def flagged_ids(c) -> set[str]:
+    """Memories an agent reported as not matching what it saw (`amh flag`), since their last review."""
+    return {r[0] for r in c.execute("""SELECT DISTINCT r.memory_id FROM recalls r JOIN memories m ON m.id=r.memory_id
+                                       WHERE r.op='flag' AND r.at>=COALESCE(m.reviewed_at, '')""")}
+
+
+def recall_counts(c, mid) -> dict:
+    """How often agents were given this memory, and open reports that it is wrong (since its last review)."""
+    used = c.execute("SELECT COUNT(*), MAX(at) FROM recalls WHERE memory_id=? AND op<>'flag'", (mid,)).fetchone()
+    flags = c.execute("""SELECT COUNT(*) FROM recalls r JOIN memories m ON m.id=r.memory_id
+                         WHERE r.memory_id=? AND r.op='flag' AND r.at>=COALESCE(m.reviewed_at, '')""", (mid,)).fetchone()[0]
+    return {"recalled": used[0], "last_recalled_at": used[1], "flags": flags}
 
 
 def memory_detail(c, cfg, mid) -> dict:
@@ -531,7 +568,9 @@ def memory_detail(c, cfg, mid) -> dict:
         raise KeyError(mid)
     n = source_count(c, mid)
     return {
-        **dict(m), "sources": n, "score": score(m, n, cfg),
+        **dict(m), "sources": n, "score": score(m, n, cfg), **recall_counts(c, mid),
+        "reports": [dict(r) for r in c.execute("SELECT at, agent, session_id, query FROM recalls WHERE memory_id=? AND op='flag' ORDER BY at DESC",
+                                               (mid,))],
         "evidence": [dict(r) for r in c.execute("SELECT * FROM evidence WHERE memory_id=? ORDER BY observed_at DESC", (mid,))],
         "versions": [dict(r) for r in c.execute("SELECT * FROM memory_versions WHERE memory_id=? ORDER BY id DESC", (mid,))],
         "proposals": [dict(r) for r in c.execute("SELECT * FROM proposals WHERE memory_id=? ORDER BY id DESC", (mid,))],
@@ -539,7 +578,7 @@ def memory_detail(c, cfg, mid) -> dict:
 
 
 def export_markdown(c, scope="") -> str:
-    """Active memories as Markdown (how memories are used is still to be designed)."""
+    """Active memories as Markdown, for reading or copying elsewhere; agents get them through recall.py."""
     rows = c.execute("SELECT * FROM memories WHERE status='active' AND (?='' OR scope=? OR scope='global') ORDER BY scope, pinned DESC, last_confirmed_at DESC",
                      (scope, scope)).fetchall()
     lines, current = ["# Agent memory", ""], None

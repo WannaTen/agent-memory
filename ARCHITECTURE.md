@@ -8,6 +8,8 @@
 | `memory.py` | 记忆核心，不调用模型：校验并执行操作、证据、版本、生命周期、整理、用户操作 |
 | `pipeline.py` | 调用模型的步骤（摘要、合并、整理、汇总）和后台任务 |
 | `agent.py` | 调用 code agent 命令并解析 JSON |
+| `recall.py` | 把记忆交给 agent：会话简报、按消息补充、搜索、展开、报告，不调用模型 |
+| `amh.py` | agent 端命令行，只用标准库，经 HTTP 调用 hub：hook 处理、`search` / `show` / `flag`、安装 hooks 和 skill |
 | `app.py` | HTTP API 与后台定时扫描 |
 | `web/index.html` | 单页 UI |
 
