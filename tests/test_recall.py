@@ -215,12 +215,14 @@ class ClientTest(unittest.TestCase):
         self.assertFalse((self.home / ".factory").exists())  # droid is not on this machine
         skill = (claude / "skills/agent-memory/SKILL.md").read_text()
         self.assertTrue(skill.startswith("---\nname: agent-memory\n"))
-        self.assertIn(str(self.home / ".local/bin/amh") + " search", skill)  # ~/.local/bin is not on PATH here
+        self.assertEqual(skill, (ROOT / "skills/agent-memory/SKILL.md").read_text())
+        self.assertTrue((claude / "skills/agent-memory/scripts/amh.py").exists())
+        self.assertTrue((claude / "skills/agent-memory/.amh-installed").exists())
         self.assertEqual(json.loads((self.home / ".config/agent-memory-hub/client.json").read_text())["url"], self.url)
         wrapper = self.home / ".local/bin/amh"
         out = subprocess.run([str(wrapper), "search", "中文"], text=True, capture_output=True, env=self.env, timeout=30)
         self.assertIn("默认用中文交流", out.stdout)  # the saved URL is used
-        self.assertIn("claude：hooks SessionStart、UserPromptSubmit；skill " + str(claude / "skills/agent-memory/SKILL.md"), self.amh("status").stdout)
+        self.assertIn("claude：hooks SessionStart、UserPromptSubmit；skill " + str(claude / "skills/agent-memory"), self.amh("status").stdout)
 
         self.assertEqual(self.amh("uninstall").returncode, 0)
         settings = json.loads((claude / "settings.json").read_text())
@@ -235,8 +237,8 @@ class ClientTest(unittest.TestCase):
         self.assertEqual(self.amh("install", "--url", self.url).returncode, 0)
         self.assertTrue((self.home / ".codex/skills/agent-memory/SKILL.md").exists())
         shared = self.home / ".agents/skills/agent-memory"
-        shared.mkdir(parents=True)
-        (shared / "SKILL.md").write_text(self.amh("skill").stdout)
+        shared.parent.mkdir(parents=True)
+        shutil.copytree(self.amh("skill").stdout.strip(), shared)  # what `npx skills add -g` does
         shutil.rmtree(self.home / ".claude/skills/agent-memory")
         (self.home / ".claude/skills").chmod(0o555)  # like a read-only mount
         try:
@@ -248,8 +250,30 @@ class ClientTest(unittest.TestCase):
         self.assertFalse((self.home / ".factory/skills/agent-memory").exists())
         self.assertIn("共用", out.stdout)
         self.assertIn("不可写，没装上", out.stdout)
-        self.assertIn("agent-memory/SKILL.md", out.stdout)
-        self.assertIn(f"codex：hooks SessionStart、UserPromptSubmit；skill {shared / 'SKILL.md'}", self.amh("status").stdout)
+        self.assertIn("npx skills add", out.stdout)
+        self.assertIn(f"codex：hooks SessionStart、UserPromptSubmit；skill {shared}", self.amh("status").stdout)
+
+    def test_a_skill_installed_another_way_is_left_alone(self):
+        claude = self.home / ".claude"
+        (claude / "skills").mkdir(parents=True)
+        shared = self.home / ".agents/skills/agent-memory"
+        shared.parent.mkdir(parents=True)
+        shutil.copytree(ROOT / "skills/agent-memory", shared)
+        (claude / "skills/agent-memory").symlink_to(shared)  # npx skills links Claude Code to the shared copy
+        out = self.amh("install", "--url", self.url)
+        self.assertIn("不改动", out.stdout)
+        self.assertTrue((claude / "skills/agent-memory").is_symlink())
+        out = self.amh("uninstall")
+        self.assertTrue((shared / "SKILL.md").exists())
+        self.assertIn("npx skills remove", out.stdout)
+
+    def test_hook_command_never_blocks_the_agent(self):
+        self.assertEqual(self.amh("install", "claude", "--url", self.url).returncode, 0)
+        command = json.loads((self.home / ".claude/settings.json").read_text())["hooks"]["UserPromptSubmit"][0]["hooks"][0]["command"]
+        missing = command.replace(str(ROOT / "skills/agent-memory/scripts/amh.py"), str(self.home / "gone/amh.py"))
+        self.assertNotEqual(missing, command)
+        out = subprocess.run(["sh", "-c", missing], input="{}", text=True, capture_output=True, timeout=30)
+        self.assertEqual((out.returncode, out.stdout), (0, ""))
 
 
 if __name__ == "__main__":

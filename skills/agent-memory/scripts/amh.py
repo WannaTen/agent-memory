@@ -1,0 +1,365 @@
+#!/usr/bin/env python3
+"""amh: agents' way into Agent Memory Hub. Standard library only, talks to the running hub over HTTP.
+
+  amh search 关键词… [--project P] [--kind K]   find memories
+  amh show 编号…                               full text, confidence and sources
+  amh brief [--project P | --cwd DIR]          what a session in that project starts with
+  amh flag 编号 哪里不对                        report a memory that does not match what you see
+  amh hook [--agent NAME]                      SessionStart / UserPromptSubmit hook (JSON on stdin)
+  amh install [claude codex droid] [--url URL] hooks + agent-memory skill + ~/.local/bin/amh
+  amh uninstall [claude codex droid]
+  amh status
+  amh skill                                    where the skill folder is, for agents whose skill folder amh cannot write
+
+The hub's address comes from --url, then $AMH_URL, then what `amh install` saved, then http://127.0.0.1:8765.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shlex
+import shutil
+import sys
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+SCRIPT = Path(__file__).resolve()
+CLIENT_CFG = Path(os.environ.get("XDG_CONFIG_HOME") or "~/.config").expanduser() / "agent-memory-hub" / "client.json"
+WRAPPER = Path("~/.local/bin/amh").expanduser()
+MARK = "agent-memory-hub"  # in the wrapper amh writes, so uninstall only removes its own
+SKILL_NAME = "agent-memory"
+SKILL_DIR = SCRIPT.parent.parent  # this script lives in the skill: agent-memory/scripts/amh.py
+OURS = ".amh-installed"  # in skill folders amh copied; others (npx skills, by hand) are left alone
+# Codex and Droid also read ~/.agents/skills; with a copy there they need none of their own.
+SHARED_SKILLS = Path("~/.agents/skills").expanduser()
+SHARED_READERS = ("codex", "droid")
+EVENTS = ("SessionStart", "UserPromptSubmit")
+HOOK_TIMEOUT = 3  # seconds; a hub that is down must not hold up the agent
+
+
+def env_dir(var, default) -> Path:
+    return Path(os.environ.get(var) or default).expanduser()
+
+
+def targets() -> dict:
+    """Where each agent keeps its hooks and personal skills."""
+    claude, codex, factory = env_dir("CLAUDE_CONFIG_DIR", "~/.claude"), env_dir("CODEX_HOME", "~/.codex"), Path("~/.factory").expanduser()
+    # Droid reads the "hooks" key of settings.json only when hooks.json does not exist.
+    droid_hooks = factory / "hooks.json"
+    if not droid_hooks.exists() and "hooks" in read_json(factory / "settings.json"):
+        droid_hooks = factory / "settings.json"
+    return {
+        "claude": {"home": claude, "hooks": claude / "settings.json", "skills": claude / "skills"},
+        "codex": {"home": codex, "hooks": codex / "hooks.json", "skills": codex / "skills"},
+        "droid": {"home": factory, "hooks": droid_hooks, "skills": factory / "skills"},
+    }
+
+
+def read_json(path: Path) -> dict:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def write_json(path: Path, data: dict):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    backup = path.with_name(path.name + ".amh-backup")
+    if path.exists() and not backup.exists():
+        shutil.copy2(path, backup)
+    tmp = path.with_name(path.name + ".amh-tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    tmp.replace(path)
+
+
+def client_cfg() -> dict:
+    return read_json(CLIENT_CFG)
+
+
+def hub_url(arg=None) -> str:
+    return (arg or os.environ.get("AMH_URL") or client_cfg().get("url") or "http://127.0.0.1:8765").rstrip("/")
+
+
+def cli_name() -> str:
+    return client_cfg().get("cli") or "amh"
+
+
+class HubError(Exception):
+    pass
+
+
+def request(url, path, body=None, timeout=10) -> dict:
+    data = None if body is None else json.dumps(body).encode()
+    req = urllib.request.Request(url + path, data=data, headers={"Content-Type": "application/json"} if data else {})
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))  # the hub is local or on the LAN, never via a proxy
+    try:
+        with opener.open(req, timeout=timeout) as r:
+            return json.loads(r.read() or b"{}")
+    except urllib.error.HTTPError as e:
+        try:
+            msg = json.loads(e.read()).get("error")
+        except ValueError:
+            msg = None
+        raise HubError(msg or f"HTTP {e.code}") from None
+    except (OSError, ValueError) as e:
+        raise HubError(f"连不上 Agent Memory Hub（{url}）：{e}。用 --url 或 AMH_URL 指定地址") from None
+
+
+def recall(args, op, **fields) -> dict:
+    return request(hub_url(args.url), "/api/recall", {"op": op, "agent": os.environ.get("AMH_AGENT", "cli"), "cli": cli_name(), **fields})
+
+
+# ---- commands agents run -------------------------------------------------------------
+
+def cmd_search(args):
+    print(recall(args, "search", query=" ".join(args.query), project=args.project or "", cwd=os.getcwd(), kind=args.kind or "",
+                 limit=args.n)["text"])
+
+
+def cmd_show(args):
+    print(recall(args, "show", ids=args.ids)["text"])
+
+
+def cmd_brief(args):
+    out = recall(args, "brief", project=args.project or "", cwd=args.cwd or os.getcwd())
+    print(out["text"] or "这个项目还没有记忆。")
+
+
+def cmd_flag(args):
+    print(recall(args, "flag", ids=[args.id], query=" ".join(args.reason))["text"])
+
+
+def cmd_hook(args):
+    """Never fails the agent: any problem means no context is added."""
+    try:
+        hook(args)
+    except Exception:  # noqa: BLE001 - a broken hook must not get in the agent's way
+        pass
+
+
+def hook(args):
+    if os.environ.get("AMH_RECALL") == "off":  # set by the hub for its own pipeline runs
+        return
+    try:
+        data = json.loads(sys.stdin.read() or "{}")
+    except ValueError:
+        return
+    event, cwd = data.get("hook_event_name") or "", data.get("cwd") or os.getcwd()
+    fields = {"cwd": cwd, "session": str(data.get("session_id") or ""), "agent": args.agent}
+    if event == "SessionStart":
+        body = {"op": "brief", **fields}
+    elif event == "UserPromptSubmit":
+        prompt = str(data.get("prompt") or "").strip()
+        if not prompt or prompt.startswith("/"):
+            return
+        body = {"op": "prompt", "query": prompt, **fields}
+    else:
+        return
+    try:
+        text = request(hub_url(args.url), "/api/recall", {**body, "cli": cli_name()}, timeout=HOOK_TIMEOUT).get("text")
+    except HubError:
+        return
+    if text:
+        print(json.dumps({"hookSpecificOutput": {"hookEventName": event, "additionalContext": text}}, ensure_ascii=False))
+
+
+# ---- install ---------------------------------------------------------------------------
+
+def hook_command(agent: str) -> str:
+    # Exit 0 whatever happens: a missing script (skill removed first) would make python exit 2, which blocks the prompt.
+    script = shlex.quote(str(SCRIPT))
+    return f"[ -f {script} ] && {shlex.quote(sys.executable)} {script} hook --agent {agent} || true"
+
+
+def is_ours(entry) -> bool:
+    return isinstance(entry, dict) and any(str(SCRIPT.name) in str(h.get("command", "")) and " hook --agent " in str(h.get("command", ""))
+                                           for h in entry.get("hooks") or [] if isinstance(h, dict))
+
+
+def set_hooks(path: Path, agent: str, install: bool) -> bool:
+    data = read_json(path)
+    hooks = data.get("hooks") if isinstance(data.get("hooks"), dict) else {}
+    changed = False
+    for event in EVENTS:
+        entries = [e for e in hooks.get(event) or [] if not is_ours(e)]
+        if install:
+            entries.append({"matcher": "", "hooks": [{"type": "command", "command": hook_command(agent), "timeout": 10}]})
+        if entries != (hooks.get(event) or []):
+            changed = True
+        if entries:
+            hooks[event] = entries
+        else:
+            hooks.pop(event, None)
+    if changed:
+        data["hooks"] = hooks
+        write_json(path, data)
+    return changed
+
+
+def write_wrapper() -> str:
+    """~/.local/bin/amh, so agents can type `amh`. Returns how agents should call it."""
+    WRAPPER.parent.mkdir(parents=True, exist_ok=True)
+    WRAPPER.write_text(f"#!/bin/sh\n# {MARK}\nexec {shlex.quote(sys.executable)} {shlex.quote(str(SCRIPT))} \"$@\"\n", encoding="utf-8")
+    WRAPPER.chmod(0o755)
+    on_path = any(Path(p).expanduser() == WRAPPER.parent for p in os.environ.get("PATH", "").split(os.pathsep) if p)
+    return "amh" if on_path else str(WRAPPER)
+
+
+def chosen(names) -> dict:
+    all_targets = targets()
+    unknown = set(names) - set(all_targets)
+    if unknown:
+        raise SystemExit(f"不认识的 agent：{', '.join(sorted(unknown))}（可选 {', '.join(all_targets)}）")
+    if names:
+        return {n: all_targets[n] for n in names}
+    return {n: t for n, t in all_targets.items() if t["home"].is_dir()}
+
+
+def cmd_install(args):
+    url = hub_url(args.url)
+    try:
+        request(url, "/api/recalls?limit=1", timeout=5)
+    except HubError as e:
+        print(f"注意：{e}。仍然安装，hub 启动后生效。", file=sys.stderr)
+    cli = write_wrapper()
+    CLIENT_CFG.parent.mkdir(parents=True, exist_ok=True)
+    CLIENT_CFG.write_text(json.dumps({**client_cfg(), "url": url, "cli": cli}, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    print(f"hub：{url}\n命令：{cli}（{WRAPPER}）")
+    missing = []
+    for name, t in chosen(args.agents).items():
+        set_hooks(t["hooks"], name, True)
+        print(f"{name}：hooks → {t['hooks']}，skill → {install_skill(name, t, missing)}")
+        if name == "codex":
+            print("  Codex 只运行信任过的 hook：在 codex 里运行 /hooks，信任这两个 hook。")
+    if missing:
+        print(f"\n{'、'.join(missing)} 的 skill 目录不可写（比如从宿主只读挂载进来）。在能写它的地方安装 skill：\n"
+              f"  npx skills add <agent-memory-hub 目录> -g --skill {SKILL_NAME} -a claude-code codex droid -y\n"
+              f"装进 ~/.agents/skills 后 Codex 和 Droid 也读它，再运行一次 install 会去掉它们各自的副本。")
+    print("新开的会话生效；已经在运行的会话要重启。")
+
+
+def own_skill(t) -> Path:
+    return t["skills"] / SKILL_NAME
+
+
+def shared_skill(name) -> Path | None:
+    path = SHARED_SKILLS / SKILL_NAME
+    return path if name in SHARED_READERS and (path / "SKILL.md").exists() else None
+
+
+def is_amh_copy(folder: Path) -> bool:
+    """Copied by amh: marked, or written by an older amh that put its name in SKILL.md."""
+    try:
+        return not folder.is_symlink() and ((folder / OURS).exists() or MARK in (folder / "SKILL.md").read_text(encoding="utf-8"))
+    except OSError:
+        return False
+
+
+def remove_skill(folder: Path) -> bool:
+    try:
+        if is_amh_copy(folder):
+            shutil.rmtree(folder)
+            return True
+    except OSError:
+        pass
+    return False
+
+
+def install_skill(name, t, missing) -> str:
+    folder, shared = own_skill(t), shared_skill(name)
+    if shared and shared.resolve() != folder.resolve():
+        remove_skill(folder)
+        return f"{shared}（共用）"
+    if folder.resolve() == SKILL_DIR.resolve():
+        return f"{folder}（就是这份）"
+    if (folder / "SKILL.md").exists() and not is_amh_copy(folder):
+        return f"{folder}（已由 npx skills 或手动安装，不改动）"
+    try:
+        if folder.exists():
+            shutil.rmtree(folder)
+        shutil.copytree(SKILL_DIR, folder, ignore=shutil.ignore_patterns("__pycache__", OURS))
+        (folder / OURS).write_text(f"copied by amh from {SKILL_DIR}; `amh uninstall` removes it\n", encoding="utf-8")
+    except OSError:
+        missing.append(name)
+        return f"{folder}（不可写，{'保留现有的版本' if (folder / 'SKILL.md').exists() else '没装上'}）"
+    return str(folder)
+
+
+def cmd_skill(args):
+    print(SKILL_DIR)
+
+
+def cmd_uninstall(args):
+    for name, t in chosen(args.agents).items():
+        removed = set_hooks(t["hooks"], name, False)
+        removed = remove_skill(own_skill(t)) or removed
+        print(f"{name}：{'已移除' if removed else '没有安装'}")
+        if (own_skill(t) / "SKILL.md").exists() and not is_amh_copy(own_skill(t)):
+            print(f"  {own_skill(t)} 不是 amh 装的，用 npx skills remove {SKILL_NAME} -g 或到它的来源处删除")
+    if not args.agents and WRAPPER.exists() and MARK in WRAPPER.read_text(encoding="utf-8"):
+        WRAPPER.unlink()
+        print(f"已删除 {WRAPPER}")
+
+
+def cmd_status(args):
+    url = hub_url(args.url)
+    try:
+        request(url, "/api/recalls?limit=1", timeout=5)
+        print(f"hub：{url}（可以连接）")
+    except HubError as e:
+        print(f"hub：{e}")
+    for name, t in targets().items():
+        hooks = read_json(t["hooks"]).get("hooks") or {}
+        events = [e for e in EVENTS if any(is_ours(x) for x in hooks.get(e) or [])]
+        skill = own_skill(t) if (own_skill(t) / "SKILL.md").exists() else shared_skill(name)
+        print(f"{name}：hooks {'、'.join(events) or '无'}；skill {skill or '无'}")
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog="amh", description="Agent Memory Hub 的命令行入口")
+    p.add_argument("--url", help="hub 地址，例如 http://127.0.0.1:4000")
+    common = argparse.ArgumentParser(add_help=False)  # --url also works after the command
+    common.add_argument("--url", dest="sub_url", help=argparse.SUPPRESS)
+    sub = p.add_subparsers(dest="cmd", required=True)
+    sub.add_parser = lambda *a, _add=sub.add_parser, **k: _add(*a, parents=[common], **k)
+    s = sub.add_parser("search", help="查找记忆")
+    s.add_argument("query", nargs="+")
+    s.add_argument("--project")
+    s.add_argument("--kind")
+    s.add_argument("-n", type=int, default=8)
+    s.set_defaults(fn=cmd_search)
+    s = sub.add_parser("show", help="看记忆全文和来源")
+    s.add_argument("ids", nargs="+")
+    s.set_defaults(fn=cmd_show)
+    s = sub.add_parser("brief", help="会话开始时注入的简报")
+    s.add_argument("--project")
+    s.add_argument("--cwd")
+    s.set_defaults(fn=cmd_brief)
+    s = sub.add_parser("flag", help="报告一条和现场不符的记忆")
+    s.add_argument("id")
+    s.add_argument("reason", nargs="+")
+    s.set_defaults(fn=cmd_flag)
+    s = sub.add_parser("hook", help="agent hook，从 stdin 读事件")
+    s.add_argument("--agent", default="")
+    s.set_defaults(fn=cmd_hook)
+    for name, fn in (("install", cmd_install), ("uninstall", cmd_uninstall)):
+        s = sub.add_parser(name, help=f"{name} hooks 和 skill")
+        s.add_argument("agents", nargs="*", help="claude / codex / droid，默认本机有的全部")
+        s.set_defaults(fn=fn)
+    sub.add_parser("status", help="安装和连接状态").set_defaults(fn=cmd_status)
+    sub.add_parser("skill", help="skill 文件夹的位置").set_defaults(fn=cmd_skill)
+    args = p.parse_args(argv)
+    args.url = args.sub_url or args.url
+    try:
+        args.fn(args)
+    except HubError as e:
+        print(e, file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

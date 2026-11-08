@@ -199,7 +199,12 @@
 | Codex | `$CODEX_HOME/hooks.json`（默认 `~/.codex`），需要在 `/hooks` 里信任 | `~/.codex/skills/agent-memory/` |
 | Droid | `~/.factory/hooks.json`；没有它而 `settings.json` 里有 `hooks` 时写 `settings.json` | `~/.factory/skills/agent-memory/` |
 
-Codex 和 Droid 也读 `~/.agents/skills`，那里已有 `agent-memory` 时它们不再各装一份。skill 目录不可写时跳过，用 `amh skill` 输出内容，手动放到 agent 实际读取的目录。
+skill 是仓库里的 `skills/agent-memory/` 整个文件夹（`SKILL.md` 加上 `scripts/amh.py`），复制进去，并放一个 `.amh-installed` 标记。也可以用 `npx skills add <仓库> -g --skill agent-memory` 安装：它把文件夹放进 `~/.agents/skills`，Codex 和 Droid 直接读，Claude Code 得到软链接。规则：
+
+- Codex 和 Droid 也读 `~/.agents/skills`，那里已有 `agent-memory` 时它们不再各装一份。
+- 没有标记的 skill（npx skills 或手动装的）`amh` 不改也不删。
+- skill 目录不可写时跳过，提示用 `npx skills` 在能写的地方装。
+- hook 命令是 `[ -f 脚本 ] && python3 脚本 hook --agent X || true`：skill 被删掉后脚本不在，python 会以 2 退出，而 `UserPromptSubmit` 的退出码 2 会拦下用户消息，所以总是以 0 退出。
 
 三家的 hook 协议相同：stdin 收到 `session_id`、`cwd`、`hook_event_name`、`prompt`，stdout 输出 `hookSpecificOutput.additionalContext`。安装只增删自己的条目（命令里含 `amh.py hook --agent`），不动其他 hook。hub 地址保存在 `~/.config/agent-memory-hub/client.json`，`AMH_URL` 或 `--url` 可以临时覆盖。
 

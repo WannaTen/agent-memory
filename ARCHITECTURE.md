@@ -9,7 +9,8 @@
 | `pipeline.py` | 调用模型的步骤（摘要、合并、整理、汇总）和后台任务 |
 | `agent.py` | 调用 code agent 命令并解析 JSON |
 | `recall.py` | 把记忆交给 agent：会话简报、按消息补充、搜索、展开、报告，不调用模型 |
-| `amh.py` | agent 端命令行，只用标准库，经 HTTP 调用 hub：hook 处理、`search` / `show` / `flag`、安装 hooks 和 skill |
+| `skills/agent-memory/` | 独立的 skill 包，可以用 `npx skills` 安装：`SKILL.md` 和 agent 端命令 `scripts/amh.py`（只用标准库，经 HTTP 调用 hub：hook 处理、`search` / `show` / `flag`、安装 hooks） |
+| `amh.py` | 指向 `skills/agent-memory/scripts/amh.py` 的快捷入口 |
 | `app.py` | HTTP API 与后台定时扫描 |
 | `web/index.html` | 单页 UI |
 

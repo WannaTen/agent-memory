@@ -53,7 +53,7 @@ python3 app.py
 
 然后点“立即扫描”，再点“更新记忆”。
 
-最后让 agent 用上记忆：在 agent 运行的那个环境里执行一次 `python3 <项目目录>/amh.py install --url http://127.0.0.1:8765`（“调用”页上有现成的命令），新开的会话就会自动带上记忆。Codex 还要在 `/hooks` 里信任一次。
+最后让 agent 用上记忆：在 agent 运行的那个环境里执行一次 `python3 <项目目录>/amh.py install --url http://127.0.0.1:8765`（“调用”页上有现成的命令），新开的会话就会自动带上记忆。也可以先用 `npx skills` 装 skill，见 [skills/agent-memory/README.md](../skills/agent-memory/README.md)。Codex 还要在 `/hooks` 里信任一次。
 
 ## 5. 常驻运行
 
@@ -130,7 +130,7 @@ journalctl --user -u agent-memory-hub -f
 
 ### 在 cc-portable 容器里
 
-参照本机的做法，在 cc-portable 目录下的 `compose.override.yaml` 里加一个 `memory-hub` 服务，然后在宿主上执行 `docker compose up -d memory-hub`。它和 dev 共用 HOME 卷，能读到所有会话，用的也是 dev 里已登录的 agent。容器里要监听 `0.0.0.0`，端口要在 4000–4099 范围内。各容器共用网络和 HOME，所以在 dev 容器里执行一次 `amh.py install --url http://127.0.0.1:4000`，所有容器里的 agent 都能用上。
+参照本机的做法，在 cc-portable 目录下的 `compose.override.yaml` 里加一个 `memory-hub` 服务，然后在宿主上执行 `docker compose up -d memory-hub`。它和 dev 共用 HOME 卷，能读到所有会话，用的也是 dev 里已登录的 agent。容器里要监听 `0.0.0.0`，端口要在 4000–4099 范围内。各容器共用网络和 HOME，所以在 dev 容器里执行一次 `amh.py install --url http://127.0.0.1:4000`，所有容器里的 agent 都能用上。容器里的 skill 目录是宿主 `AGENT_SKILLS_DIR` 的只读挂载，skill 要在宿主上用 `npx skills add` 装进那个目录。
 
 ## 6. 数据、迁移和升级
 

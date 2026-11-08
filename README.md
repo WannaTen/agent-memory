@@ -74,7 +74,16 @@ codex exec --skip-git-repo-check --ephemeral --sandbox read-only --color never -
 python3 /path/to/agent-memory-hub/amh.py install --url http://127.0.0.1:8765
 ```
 
-它给本机有的 Claude Code、Codex、Droid 各装两个 hook 和一个 `agent-memory` skill，并把 `amh` 命令放进 `~/.local/bin`：
+它给本机有的 Claude Code、Codex、Droid 各装两个 hook 和一个 `agent-memory` skill，并把 `amh` 命令放进 `~/.local/bin`。
+
+skill 也是一个独立的包（`skills/agent-memory/`，里面带着 `amh` 脚本），可以交给 `npx skills` 管理，hooks 仍由 `amh install` 安装，它发现 skill 已经装好就不再另装：
+
+```bash
+npx skills add /path/to/agent-memory-hub -g --skill agent-memory -a claude-code codex droid -y
+python3 ~/.agents/skills/agent-memory/scripts/amh.py install --url http://127.0.0.1:8765
+```
+
+细节见 [skills/agent-memory/README.md](skills/agent-memory/README.md)。三种用法：
 
 | 时机 | 机制 | 内容 |
 |---|---|---|
@@ -85,7 +94,7 @@ python3 /path/to/agent-memory-hub/amh.py install --url http://127.0.0.1:8765
 - hub 没开或出错时 hook 什么都不输出，不影响 agent。hub 自己调用模型时设置 `AMH_RECALL=off`，不会把记忆注入到整理记忆的模型里。
 - Codex 只运行信任过的 hook：装完在 Codex 里打开一次 `/hooks` 信任它们。
 - `amh status` 看安装情况，`amh uninstall` 全部移除；改过的配置文件第一次修改前备份为 `*.amh-backup`。
-- skill 目录不可写时（cc-portable 把宿主的 `AGENT_SKILLS_DIR` 只读挂成 `~/.claude/skills` 和 `~/.agents/skills`），install 会跳过它并提示：在宿主上执行 `amh skill > <目录>/agent-memory/SKILL.md`。`~/.agents/skills` 里有这份 skill 时，Codex 和 Droid 直接读它，不再各装一份。
+- skill 目录不可写时（cc-portable 把宿主的 `AGENT_SKILLS_DIR` 只读挂成 `~/.claude/skills` 和 `~/.agents/skills`），install 会跳过它，提示在宿主上用 `npx skills` 安装。`~/.agents/skills` 里有这份 skill 时，Codex 和 Droid 直接读它，不再各装一份；npx skills 或手动装的 skill，`amh` 不改也不删。
 - “调用”页可以预览每个项目的简报、试搜索，看 agent 最近调用了什么；Settings 里的 Recall 一节调整注入的长度和阈值，或者关掉注入。
 - 被 `amh flag` 报告的记忆会在下一次复查时优先处理，复查的模型能看到报告内容。
 
