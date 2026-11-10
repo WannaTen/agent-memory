@@ -91,14 +91,14 @@ def record_version(c, mid, op, actor, batch_id, before, after, note=""):
               (mid, op, actor, batch_id, dump(before), dump(after), note, now_iso()))
 
 
-def create_memory(c, actor, op, batch_id, **fields) -> str:
+def create_memory(c, actor, op, batch_id, note="", **fields) -> str:
     now = now_iso()
     row = {"id": uuid.uuid4().hex, "kind": "default", "scope": "global", "title": "", "content": "", "status": "active",
            "origin": "inferred", "pinned": 0, "user_edited": 0, "created_at": now, "updated_at": now, "last_confirmed_at": now,
            "status_changed_at": now, "supersedes": None, "superseded_by": None, "merged_into": None, "certainty": None,
            "reviewed_at": now, **fields}
     c.execute(f"INSERT INTO memories({','.join(row)}) VALUES({','.join('?' * len(row))})", tuple(row.values()))
-    record_version(c, row["id"], op, actor, batch_id, None, row)
+    record_version(c, row["id"], op, actor, batch_id, None, row, note)
     return row["id"]
 
 
@@ -200,24 +200,31 @@ def modify(c, target, op, change: dict, evidence, origin, actor, batch_id) -> st
     """Apply revise / supersede / retire to a live memory; returns the id that now carries the fact.
     A revise without evidence (a review fixing kind, title or certainty) neither confirms nor revives it."""
     observed = latest(*(e["observed_at"] for e in evidence)) if evidence else None
+    reason = change.get("reason") or ""
     if op == "revise":
-        update_memory(c, target["id"], actor, "revise", batch_id, kind=change.get("kind") or target["kind"], title=change.get("title") or target["title"],
+        update_memory(c, target["id"], actor, "revise", batch_id, note=reason, kind=change.get("kind") or target["kind"], title=change.get("title") or target["title"],
                       content=change["content"], status="active" if evidence else target["status"],
                       last_confirmed_at=latest(target["last_confirmed_at"], observed),
                       certainty=change.get("certainty") or target["certainty"],
                       origin="explicit" if "explicit" in (origin, target["origin"]) else "inferred")
         mid = target["id"]
     elif op == "supersede":
-        mid = create_memory(c, actor, "supersede", batch_id, kind=change.get("kind") or target["kind"], scope=target["scope"],
-                            title=change.get("title") or target["title"], content=change["content"], origin=origin,
-                            certainty=change.get("certainty"), supersedes=target["id"], last_confirmed_at=observed)
-        update_memory(c, target["id"], actor, "supersede", batch_id, status="superseded", superseded_by=mid)
+        title = change.get("title") or target["title"]
+        mid = create_memory(c, actor, "supersede", batch_id, note=joined(f"取代「{target['title']}」", reason),
+                            kind=change.get("kind") or target["kind"], scope=target["scope"], title=title, content=change["content"],
+                            origin=origin, certainty=change.get("certainty"), supersedes=target["id"], last_confirmed_at=observed)
+        update_memory(c, target["id"], actor, "supersede", batch_id, note=joined(f"被「{title}」取代", reason),
+                      status="superseded", superseded_by=mid)
     else:  # retire
-        update_memory(c, target["id"], actor, "retire", batch_id, note=change.get("reason") or "", status="retired")
+        update_memory(c, target["id"], actor, "retire", batch_id, note=reason, status="retired")
         mid = target["id"]
     for e in evidence:
         add_evidence(c, mid, e, op, batch_id)
     return mid
+
+
+def joined(what: str, reason: str) -> str:
+    return f"{what}：{reason}" if reason else what
 
 
 def propose(c, target, op, change, evidence, origin, reason, batch_id):
@@ -382,11 +389,12 @@ def apply_merges(c, scope, merges, mem_aliases: dict, batch_id) -> dict:
                 raise Rejected("只能合并同一范围、同一 kind 的有效记忆")
             if any(r["pinned"] or r["user_edited"] for r in rows):
                 raise Rejected("包含固定或手动修改过的记忆")
-            content = clean(g.get("content"))
+            content, reason = clean(g.get("content")), clean(g.get("reason"), 300)
             if not content:
                 raise Rejected("缺少合并后的内容")
-            new = create_memory(c, "model", "merge", batch_id, kind=rows[0]["kind"], scope=scope,
-                                title=clean(g.get("title"), 120) or rows[0]["title"], content=content,
+            title = clean(g.get("title"), 120) or rows[0]["title"]
+            new = create_memory(c, "model", "merge", batch_id, note=joined(f"由 {len(rows)} 条合并", reason), kind=rows[0]["kind"], scope=scope,
+                                title=title, content=content,
                                 origin="explicit" if any(r["origin"] == "explicit" for r in rows) else "inferred",
                                 created_at=min(r["created_at"] for r in rows),
                                 last_confirmed_at=latest(*(r["last_confirmed_at"] for r in rows)))
@@ -394,7 +402,7 @@ def apply_merges(c, scope, merges, mem_aliases: dict, batch_id) -> dict:
                 c.execute("""INSERT OR IGNORE INTO evidence(memory_id, source_kind, ref, from_seq, to_seq, quote, verified, observed_at, op, batch_id, created_at)
                              SELECT ?, source_kind, ref, from_seq, to_seq, quote, verified, observed_at, 'merge', ?, ? FROM evidence WHERE memory_id=?""",
                           (new, batch_id, now_iso(), r["id"]))
-                update_memory(c, r["id"], "model", "merge", batch_id, status="merged", merged_into=new)
+                update_memory(c, r["id"], "model", "merge", batch_id, note=joined(f"合并进「{title}」", reason), status="merged", merged_into=new)
             stats["merged"] += len(rows)
         except Rejected as e:
             stats["rejected"].append(f"#{i + 1} {e}")
@@ -544,8 +552,25 @@ def list_memories(c, cfg, status="active", q="", scope="", limit=500, kind="") -
     out = []
     for m in c.execute(sql + " ORDER BY pinned DESC, last_confirmed_at DESC LIMIT ?", (*args, limit)):
         n = source_count(c, m["id"])
-        out.append({**dict(m), "sources": n, "score": score(m, n, cfg, now), **recall_counts(c, m["id"])})
+        out.append({**dict(m), "sources": n, "score": score(m, n, cfg, now), **recall_counts(c, m["id"]), "status_note": status_note(c, m)})
     return out
+
+
+STATUS_OPS = ("retire", "supersede", "merge", "archive", "stale", "demote", "review")
+
+
+def status_note(c, m) -> str:
+    """Why a memory is no longer active: the note of the change that put it in its current status."""
+    if m["status"] == "active":
+        return ""
+    row = c.execute(f"""SELECT note FROM memory_versions WHERE memory_id=? AND op IN ({','.join('?' * len(STATUS_OPS))})
+                        ORDER BY id DESC LIMIT 1""", (m["id"], *STATUS_OPS)).fetchone()
+    if row and row["note"]:
+        return row["note"]
+    successor = get(c, m["superseded_by"] or m["merged_into"])  # changes from before reasons were kept
+    if successor:
+        return f"{'被' if m['superseded_by'] else '合并进'}「{successor['title']}」{'取代' if m['superseded_by'] else ''}"
+    return {"superseded": "被取代，取代它的记忆已删除", "merged": "已合并，合并后的记忆已删除"}.get(m["status"], "")
 
 
 def flagged_ids(c) -> set[str]:

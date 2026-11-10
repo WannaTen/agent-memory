@@ -157,6 +157,7 @@ h1{margin:0;font-size:28px;line-height:36px;font-weight:500;letter-spacing:-.01e
 .mhead .rowtitle{flex:1;font-weight:500}
 .mrow>.rowbody{color:var(--text);font-size:14px}
 .mrow .rowmeta{margin-top:8px}
+.mrow .status-note{color:var(--text-2)}
 .flag-icon{display:inline-flex;color:var(--accent)}
 @media(hover:hover){.mrow .rowactions{opacity:0;transition:opacity .15s var(--ease)}.mrow:hover .rowactions,.mrow:focus-within .rowactions{opacity:1}}
 .proposal{box-shadow:inset 2px 0 0 var(--accent)}
@@ -285,6 +286,7 @@ input.edit{height:36px;padding:0 12px}
 <script>
 const translations = {
   "Recall": "调用",
+  "Why: ": "原因：",
   "Deleted by you": "你删除的",
   "DELETE_CONFIRM": "删除这条记忆及其证据和历史？标题和内容会留在“你删除的”里，让模型以后不再记类似的东西。",
   "Stop using as a lesson": "不再作为教训",
@@ -654,7 +656,7 @@ function memoryRow(x, full) {
     x.status === 'review' ? `<button class="btn mini" data-act="keep">${t("Keep")}</button>` : live ? `<button class="btn mini" data-act="archive">${t("Archive")}</button>` : `<button class="btn mini" data-act="restore">${t("Restore")}</button>`,
     `<button class="btn mini" data-act="detail">${t("Details")}</button>`, `<button class="btn mini danger" data-act="delete">${t("Delete")}</button>`].join('');
   return `<div class="mrow" data-id="${x.id}"><div class="mhead">${status}<div class="rowtitle">${esc(x.title)}${cite}</div>${pin}<div class="rowactions">${acts}</div></div>
-    <div class="rowbody">${esc(x.content)}</div><div class="rowmeta">${esc(meta.join(' · '))}</div><div class="slot"></div></div>`;
+    <div class="rowbody">${esc(x.content)}</div>${x.status_note ? `<div class="rowmeta status-note">${esc(t("Why: ") + x.status_note)}</div>` : ''}<div class="rowmeta">${esc(meta.join(' · '))}</div><div class="slot"></div></div>`;
 }
 
 function deletedRow(x) {

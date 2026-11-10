@@ -120,12 +120,18 @@ class CoreTest(unittest.TestCase):
 
     def test_supersede_keeps_the_old_memory_linked(self):
         _, m = self.add()
-        r = self.apply([{"op": "supersede", "id": "M1", "content": "改用英文回复", "origin": "explicit",
+        r = self.apply([{"op": "supersede", "id": "M1", "title": "英文", "content": "改用英文回复", "origin": "explicit", "reason": "用户改了主意",
                          "evidence": [{"input": "D1", "quote": "以后都用中文回复"}]}], aliases={"M1": m["id"]})
         self.assertEqual(r["supersede"], 1)
         old = mem.get(self.c, m["id"])
         new = mem.get(self.c, old["superseded_by"])
         self.assertEqual((old["status"], new["status"], new["supersedes"], new["content"]), ("superseded", "active", m["id"], "改用英文回复"))
+        self.assertEqual(mem.status_note(self.c, old), "被「英文」取代：用户改了主意")
+        self.assertEqual(self.c.execute("SELECT note FROM memory_versions WHERE memory_id=?", (new["id"],)).fetchone()[0], "取代「语言」：用户改了主意")
+        listed = {x["id"]: x for x in mem.list_memories(self.c, self.cfg, "all")}
+        self.assertEqual((listed[old["id"]]["status_note"], listed[new["id"]]["status_note"]), ("被「英文」取代：用户改了主意", ""))
+        self.c.execute("UPDATE memory_versions SET note='' WHERE memory_id=?", (old["id"],))  # changed before reasons were kept
+        self.assertEqual(mem.status_note(self.c, mem.get(self.c, old["id"])), "被「英文」取代")
 
     def test_pinned_or_explicit_memories_only_get_proposals(self):
         _, m = self.add()
@@ -171,8 +177,10 @@ class CoreTest(unittest.TestCase):
         _, a = self.add(content="用中文")
         self.apply([{"op": "add", "content": "回复用中文", "evidence": [{"input": "D2", "quote": "中文"}]}], {"D2": session_input("codex:s2", "中文")})
         b = self.c.execute("SELECT * FROM memories WHERE content='回复用中文'").fetchone()
-        r = mem.apply_merges(self.c, "global", [{"ids": ["M1", "M2"], "content": "始终用中文回复"}], {"M1": a["id"], "M2": b["id"]}, None)
+        r = mem.apply_merges(self.c, "global", [{"ids": ["M1", "M2"], "title": "中文", "content": "始终用中文回复", "reason": "都是回复语言"}],
+                             {"M1": a["id"], "M2": b["id"]}, None)
         self.assertEqual(r["merged"], 2)
+        self.assertEqual(mem.status_note(self.c, mem.get(self.c, a["id"])), "合并进「中文」：都是回复语言")
         new = self.c.execute("SELECT * FROM memories WHERE status='active'").fetchone()
         self.assertEqual((new["content"], new["origin"], mem.source_count(self.c, new["id"])), ("始终用中文回复", "explicit", 2))
         self.assertEqual(mem.get(self.c, a["id"])["merged_into"], new["id"])

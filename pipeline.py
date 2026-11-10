@@ -105,6 +105,7 @@ CONSOLIDATE_PROMPT = MEMORY_AGENT_MARK + """
 规则：
 - 只依据输入，不编造。
 - 每个操作都必须带 evidence：[{"input":"D1","quote":"..."}]，quote 逐字摘自该输入。retire 一条与说明文件重复的记忆时，可以引用本批任一输入。
+- revise、supersede、retire 都要给 reason：一句话说明为什么改、为什么取代、为什么停用，会展示给用户看。
 - origin：证据是用户原话（摘要里用「」引用的内容），并且记忆没有超出原话的意思，为 explicit；否则为 inferred。
 - scope：对 agent 工作方式的通用要求、和项目无关的环境与做法用 "global"，即使是在某个项目里说的；只对某个项目成立的用 "project:<项目名>"，项目名只能取自证据所在输入标题行的 project 或“涉及”。
 - 没有需要做的就输出空列表。
@@ -113,8 +114,8 @@ CONSOLIDATE_PROMPT = MEMORY_AGENT_MARK + """
 {"ops":[
  {"op":"add","kind":"user","scope":"global","title":"短标题","content":"...","origin":"explicit","certainty":"confirmed","evidence":[{"input":"D1","quote":"..."}]},
  {"op":"confirm","id":"M2","evidence":[{"input":"D1","quote":"..."}]},
- {"op":"revise","id":"M3","kind":"practice","title":"...","content":"规则：...\n依据：...\n陷阱：...","origin":"inferred","certainty":"confirmed","evidence":[...]},
- {"op":"supersede","id":"M4","title":"...","content":"...","origin":"explicit","certainty":"unconfirmed","evidence":[...]},
+ {"op":"revise","id":"M3","kind":"practice","title":"...","content":"规则：...\n依据：...\n陷阱：...","origin":"inferred","certainty":"confirmed","reason":"...","evidence":[...]},
+ {"op":"supersede","id":"M4","title":"...","content":"...","origin":"explicit","certainty":"unconfirmed","reason":"...","evidence":[...]},
  {"op":"retire","id":"M5","reason":"...","evidence":[...]}
 ]}
 """
@@ -125,7 +126,7 @@ REVIEW_PROMPT = MEMORY_AGENT_MARK + """
 """ + RECORD_GUIDE + """
 对每条记忆给出一个操作：
 - keep：仍然成立、值得记，分类和写法也没问题。
-- revise：需要修正或补充，或者 kind、certainty、title、写法不对。改了内容就必须带 evidence；只改 kind、certainty、title 可以不带。
+- revise：需要修正或补充，或者 kind、certainty、title、写法不对。改了内容就必须带 evidence；只改 kind、certainty、title 可以不带。都要给 reason，说明改了什么、为什么。
 - retire：不再成立（之后的会话表明情况变了、方案已放弃），或者按上面的标准本来就不该记（进度快照、说明文件已写过、隐私、现场一查就知道）。必须给出 reason，有相关输入时带上 evidence。
 规则：
 - 之后的会话和记忆矛盾时，以较新的为准。
@@ -138,8 +139,8 @@ REVIEW_PROMPT = MEMORY_AGENT_MARK + """
 只输出 JSON：
 {"ops":[
  {"op":"keep","id":"M1"},
- {"op":"revise","id":"M2","kind":"practice","certainty":"confirmed","title":"...","content":"规则：...\n依据：...","evidence":[{"input":"D1","quote":"..."}]},
- {"op":"revise","id":"M3","kind":"environment","certainty":"unconfirmed"},
+ {"op":"revise","id":"M2","kind":"practice","certainty":"confirmed","title":"...","content":"规则：...\n依据：...","reason":"...","evidence":[{"input":"D1","quote":"..."}]},
+ {"op":"revise","id":"M3","kind":"environment","certainty":"unconfirmed","reason":"..."},
  {"op":"retire","id":"M4","reason":"..."}
 ]}
 """
@@ -148,9 +149,10 @@ COMPACT_PROMPT = MEMORY_AGENT_MARK + """
 下面是同一范围（{scope}）里的记忆。找出说的是同一件事、可以合并的条目：
 - 只合并确实重复、或描述同一事实的条目；相关但不同的事不要合并，也不要概括成一条。
 - 合并后的内容必须保留各条的全部具体信息。
+- 每组给 reason，一句话说明为什么它们说的是同一件事，会展示给用户看。
 - 没有可合并的就输出空列表。
 
-只输出 JSON：{"merges":[{"ids":["M1","M4"],"title":"...","content":"..."}]}
+只输出 JSON：{"merges":[{"ids":["M1","M4"],"title":"...","content":"...","reason":"..."}]}
 """
 
 ROLLUP_PROMPT = MEMORY_AGENT_MARK + """
