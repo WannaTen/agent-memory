@@ -6,9 +6,7 @@
   amh brief [--project P | --cwd DIR]          what a session in that project starts with
   amh flag 编号 哪里不对                        report a memory that does not match what you see
   amh trace 原话或编号                          why something was or was not remembered: session → digest → batch → memory
-  amh case add 原话 --expect record|skip        keep it as a case: what should (not) become a memory
-  amh case list | amh case rm 编号
-  amh replay [--case 编号…] [--instructions 文本]  run the cases through consolidation without writing memory
+  amh remember "要记的内容" --said "用户原话"      the user asked to remember something: the hub checks their words and consolidates now
   amh hook [--agent NAME]                      SessionStart / UserPromptSubmit hook (JSON on stdin)
   amh install [claude codex droid] [--url URL] hooks + agent-memory skill + ~/.local/bin/amh
   amh uninstall [claude codex droid]
@@ -25,6 +23,7 @@ import os
 import shlex
 import shutil
 import sys
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -141,20 +140,19 @@ def cmd_trace(args):
     print(request(hub_url(args.url), "/api/trace", {"query": " ".join(args.query)}, timeout=60)["text"])
 
 
-def cmd_case(args):
-    if args.action == "add":
-        body = {"action": "add", "statement": " ".join(args.rest), "expect": args.expect,
-                "kinds": [k.strip() for k in (args.kinds or "").split(",") if k.strip()], "note": args.note or ""}
-    elif args.action == "rm":
-        body = {"action": "remove", "id": (args.rest or [""])[0]}
-    else:
-        body = {"action": "list"}
-    print(request(hub_url(args.url), "/api/cases", body)["text"])
-
-
-def cmd_replay(args):
-    instructions = Path(args.instructions_file).read_text(encoding="utf-8") if args.instructions_file else args.instructions
-    print(request(hub_url(args.url), "/api/replay", {"cases": args.case or [], "instructions": instructions}, timeout=1800)["text"])
+def cmd_remember(args):
+    url = hub_url(args.url)
+    out = request(url, "/api/remember", {"content": " ".join(args.content), "said": args.said, "cwd": os.getcwd(),
+                                          "agent": os.environ.get("AMH_AGENT", "cli")}, timeout=60)
+    print(out["text"])
+    deadline = time.time() + max(0, args.wait)
+    while time.time() < deadline:
+        time.sleep(3)
+        st = request(url, f"/api/remember/status?id={out['id']}")
+        if st["status"] != "pending":
+            print(st["text"])
+            return
+    print(f"还在整理（请求 #{out['id']}），可以稍后用 amh trace 加原话查看结果。")
 
 
 def cmd_hook(args):
@@ -373,18 +371,11 @@ def main(argv=None):
     s = sub.add_parser("trace", help="查一句话为什么被记住或没被记住，或一条记忆的来龙去脉")
     s.add_argument("query", nargs="+")
     s.set_defaults(fn=cmd_trace)
-    s = sub.add_parser("case", help="案例：应该记或不应该记的一句话")
-    s.add_argument("action", choices=["add", "list", "rm"])
-    s.add_argument("rest", nargs="*", help="add：原话；rm：编号")
-    s.add_argument("--expect", choices=["record", "skip"], default="record")
-    s.add_argument("--kinds", help="逗号分隔；record 时限定记成哪几类，skip 时不许记成哪几类")
-    s.add_argument("--note")
-    s.set_defaults(fn=cmd_case)
-    s = sub.add_parser("replay", help="用当前或试用的规则重放案例，不写入记忆（会调用模型）")
-    s.add_argument("--case", action="append", help="只重放这些编号，可重复")
-    s.add_argument("--instructions", help="试用的合并补充要求，不保存")
-    s.add_argument("--instructions-file")
-    s.set_defaults(fn=cmd_replay)
+    s = sub.add_parser("remember", help="用户明确要求记住时：提交给 hub 立即整理")
+    s.add_argument("content", nargs="+", help="要记的内容，一句话写清楚")
+    s.add_argument("--said", required=True, help="用户的原话，逐字复制（可以只取关键的一段）")
+    s.add_argument("--wait", type=int, default=150, help="最多等几秒整理结果")
+    s.set_defaults(fn=cmd_remember)
     s = sub.add_parser("hook", help="agent hook，从 stdin 读事件")
     s.add_argument("--agent", default="")
     s.set_defaults(fn=cmd_hook)

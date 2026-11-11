@@ -17,6 +17,7 @@ import diagnose  # noqa: E402
 import imports  # noqa: E402
 import memory as mem  # noqa: E402
 import pipeline  # noqa: E402
+import remember  # noqa: E402
 import replay  # noqa: E402
 import store  # noqa: E402
 
@@ -532,6 +533,61 @@ class PipelineTest(unittest.TestCase):
         replay.remove_case(c, never["id"])
         self.assertNotIn("#3", replay.list_cases(c))
         c.close()
+
+    def remember(self, said, reply, content="小红书看到有意思的帖子就收藏"):
+        (self.src / "reply.json").write_text(json.dumps({"consolidate": reply}, ensure_ascii=False))
+        c = store.conn()
+        try:
+            out = remember.submit(c, store.config(), {"content": content, "said": said, "cwd": "/w/proj", "agent": "claude"})
+            c.commit()
+            remember.process_pending()
+            return out["id"], remember.status(c, out["id"])
+        finally:
+            c.close()
+
+    def test_remember_request_is_checked_against_the_users_words_and_handled_at_once(self):
+        now = adapters.now_iso()
+        self.write_session("live", msg("user", "去逛逛小红书", now), msg("assistant", "好的", now),
+                           msg("user", "你觉得有意思的，直接给我点个收藏，记住这个", now))
+        c = store.conn()
+        with self.assertRaises(ValueError):  # the user never said it
+            remember.submit(c, store.config(), {"content": "可以随便点赞", "said": "可以随便点赞"})
+        c.close()
+        add = {"ops": [{"op": "add", "kind": "user", "scope": "global", "title": "小红书可直接收藏", "content": "浏览小红书时可直接收藏有意思的帖子",
+                        "origin": "explicit", "evidence": [{"input": "R1", "quote": "用户原话：「你觉得有意思的，直接给我点个收藏，记住这个」"}]}]}
+        rid, st = self.remember("直接给我点个收藏", add)
+        self.assertEqual(st["status"], "done")
+        self.assertIn("已记住：‹", st["text"])
+        prompt = self.prompts()[-1]
+        self.assertIn("### R1 · 用户要求记住", prompt)
+        self.assertIn("agent 转述的要点：小红书看到有意思的帖子就收藏", prompt)
+        self.assertIn("user: 去逛逛小红书", prompt)
+        c = store.conn()
+        m = c.execute("SELECT * FROM memories").fetchone()
+        self.assertEqual((m["status"], m["origin"]), ("active", "explicit"))
+        self.assertEqual(c.execute("SELECT verified FROM evidence").fetchone()[0], 2)
+        session = c.execute("SELECT digested_seq FROM sessions").fetchone()[0]
+        c.close()
+        self.assertEqual(session, -1)  # nothing waited for the session to go idle
+        out = self.trace("你觉得有意思的，直接给我点个收藏")
+        self.assertIn(f"0 用户要求记住 · 请求 #{rid}", out)
+        self.assertIn("结论：记住了：", out)
+
+    def test_a_declined_request_goes_to_the_user_not_away(self):
+        now = adapters.now_iso()
+        self.write_session("live", msg("user", "记住我昨天头疼", now), msg("user", "好", now))
+        decline = {"ops": [{"op": "decline", "input": "R1", "reason": "健康信息属于隐私", "kind": "user", "title": "头疼"}]}
+        _, st = self.remember("记住我昨天头疼", decline, content="用户昨天头疼")
+        self.assertEqual(st["status"], "review")
+        self.assertIn("健康信息属于隐私", st["text"])
+        c = store.conn()
+        m = c.execute("SELECT * FROM memories").fetchone()
+        self.assertEqual((m["status"], m["title"], m["kind"]), ("review", "头疼", "user"))
+        self.assertEqual(mem.status_note(c, m), "用户要求记住，模型认为不该记：健康信息属于隐私")
+        c.close()
+        _, st = self.remember("记住我昨天头疼", {"ops": []}, content="用户昨天头疼")  # the model ignored it
+        self.assertEqual(st["status"], "review")
+        self.assertIn("模型没有处理这条请求", st["text"])
 
     def test_sessions_in_progress_wait(self):
         now = adapters.now_iso()

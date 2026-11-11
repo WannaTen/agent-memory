@@ -90,6 +90,7 @@ python3 ~/.agents/skills/agent-memory/scripts/amh.py install --url http://127.0.
 | 会话开始、`/clear`、压缩之后 | `SessionStart` hook，自动 | 简报：关于你、环境、当前项目、做法的重要条目全文，其余只列标题，再列出别的项目有多少条 |
 | 每条用户消息 | `UserPromptSubmit` hook，自动 | 和这条消息明显相关、这个会话里还没给过的记忆，最多 3 条，没有就什么都不加 |
 | agent 觉得需要时 | skill + `amh search / show / brief / flag` | 查找记忆和以前的会话、看全文和来源、看别的项目、报告和现场不符的记忆 |
+| 你明确要求记住时 | skill + `amh remember "要点" --said "原话"` | hub 核对你的原话后立刻整理，结果当场告诉你；不该记的放进“待审核”由你决定 |
 
 - hub 没开或出错时 hook 什么都不输出，不影响 agent。hub 自己调用模型时设置 `AMH_RECALL=off`，不会把记忆注入到整理记忆的模型里。
 - Codex 只运行信任过的 hook：装完在 Codex 里打开一次 `/hooks` 信任它们。
@@ -105,8 +106,8 @@ python3 ~/.agents/skills/agent-memory/scripts/amh.py install --url http://127.0.
 ```bash
 amh trace 你说过的原话          # 会话 → 摘要 → 合并批次 → 记忆，第一个打 ✗ 的环节就是原因
 amh trace 87a017d5              # 一条记忆的来源和经过
-amh case add 原话 --expect record|skip [--kinds user]   # 存成案例
-amh replay [--instructions "试用的补充要求"]            # 用案例检查规则，不写入记忆（调用模型）
+python3 manage.py case add 原话 --expect record|skip [--kinds user]   # 存成案例（在 hub 所在的机器上）
+python3 manage.py replay [--instructions "试用的补充要求"]            # 用案例检查规则，不写入记忆（调用模型）
 ```
 
 见 [docs/memory-design.md](docs/memory-design.md#7-诊断和改进)。产品定位和路线图见 [docs/roadmap.md](docs/roadmap.md)。

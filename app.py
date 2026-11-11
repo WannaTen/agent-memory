@@ -16,7 +16,7 @@ import memory as mem
 import diagnose
 import pipeline
 import recall
-import replay
+import remember
 from store import ROOT, config, conn, instruction_docs, scan, update_config
 
 WEB = ROOT / "web" / "index.html"
@@ -104,20 +104,10 @@ def session_detail(c, sid: str):
     }
 
 
-def cases(c, body):
-    action = body.get("action")
-    if action == "add":
-        case = replay.add_case(c, body.get("statement"), body.get("expect"), body.get("kinds") or [], str(body.get("note") or ""))
-        return {"text": "已添加 " + replay.describe(case)}
-    if action == "remove":
-        return {"text": replay.remove_case(c, body.get("id"))}
-    return {"text": replay.list_cases(c)}
-
-
-def run_replay(c, body):
-    run = replay.run_replay(c, config(), body.get("cases") or None, body.get("instructions"))
-    c.commit()
-    return {"text": replay.report(c, run), **run}
+def remember_request(body):
+    out = with_conn(lambda c: remember.submit(c, config(), body), commit=True)
+    remember.start()
+    return out
 
 
 def proposals(c):
@@ -172,6 +162,7 @@ class Handler(BaseHTTPRequestHandler):
             "/api/rollups": lambda: with_conn(lambda c: [dict(r) for r in c.execute("SELECT * FROM rollups ORDER BY period_start DESC LIMIT 100")]),
             "/api/config": lambda: config(),
             "/api/agent-memory": lambda: with_conn(agent_memory),
+            "/api/remember/status": lambda: with_conn(lambda c: remember.status(c, q.get("id") or 0)),
             "/api/recalls": lambda: with_conn(lambda c: {"calls": recall.recent(c, min(500, int(q.get("limit") or 100))),
                                                          "projects": recall.projects(c), "amh": str(ROOT / "amh.py")}),
         }
@@ -207,8 +198,7 @@ class Handler(BaseHTTPRequestHandler):
             "/api/memory/forget-deleted": lambda: with_conn(lambda c: mem.forget_deleted(c, str(body.get("id") or "")) or {"ok": True}, commit=True),
             "/api/proposal": lambda: with_conn(lambda c: mem.resolve_proposal(c, body.get("id"), bool(body.get("accept"))) or {"ok": True},
                                                commit=True),
-            "/api/cases": lambda: with_conn(lambda c: cases(c, body), commit=True),
-            "/api/replay": lambda: with_conn(lambda c: run_replay(c, body)),
+            "/api/remember": lambda: remember_request(body),
             "/api/trace": lambda: with_conn(lambda c: {"text": diagnose.trace(c, config(), str(body.get("query") or ""))}),
             "/api/recall": lambda: with_conn(lambda c: recall.call(c, config(), body), commit=True),
             "/api/session/delete": lambda: with_conn(lambda c: {"ok": True, **mem.delete_session(c, str(body.get("id") or ""))}, commit=True),

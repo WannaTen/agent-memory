@@ -526,7 +526,7 @@ def delete_session(c, sid) -> dict:
     for r in c.execute("SELECT id, session_ids FROM rollups").fetchall():
         if sid in json.loads(r["session_ids"] or "[]"):
             c.execute("DELETE FROM rollups WHERE id=?", (r["id"],))  # rebuilt later without this session
-    for table, col in (("digests", "session_id"), ("events", "session_id"), ("sessions", "id")):
+    for table, col in (("digests", "session_id"), ("events", "session_id"), ("sessions", "id"), ("remember_requests", "session_id")):
         c.execute(f"DELETE FROM {table} WHERE {col}=?", (sid,))
     review = 0
     for mid in affected:
@@ -568,7 +568,7 @@ def list_memories(c, cfg, status="active", q="", scope="", limit=500, kind="") -
     return out
 
 
-STATUS_OPS = ("retire", "supersede", "merge", "archive", "stale", "demote", "review")
+STATUS_OPS = ("retire", "supersede", "merge", "archive", "stale", "demote", "review", "remember")
 
 
 def status_note(c, m) -> str:

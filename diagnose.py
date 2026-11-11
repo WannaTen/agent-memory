@@ -18,6 +18,7 @@ import re
 import memory as mem
 import pipeline
 import recall
+import remember
 from adapters import clip, now_iso
 from store import in_agent_workdir, is_forgotten, since_cutoff
 
@@ -156,10 +157,17 @@ def trace_statement(c, cfg, event) -> tuple[list[str], str]:
     lines = [f"「{clip(' '.join(said.split()), 120)}」",
              f"会话 {s['id']} · {s['source']} · 项目 {s['project']} · 启动目录 {s['cwd']} · 第 {seq} 行 · {day(event['ts'])}"]
 
+    requests = c.execute("SELECT * FROM remember_requests WHERE session_id=? AND seq=? ORDER BY id", (s["id"], seq)).fetchall()
+    for r in requests:
+        lines.append(f"0 用户要求记住 · 请求 #{r['id']}（{day(r['at'])}，{r['agent'] or '-'}"
+                     + (f"，批次 {r['batch_id']}" if r["batch_id"] else "") + f"）：{remember.describe(c, r)}")
+
     # 1. digest
     if seq > s["digested_seq"]:
         why = undigested_reason(c, cfg, s, seq)
-        lines.append(f"1 摘要 ✗ 还没摘要到这一行：{why}")
+        lines.append(f"1 摘要 · 还没摘要到这一行：{why}" if requests else f"1 摘要 ✗ 还没摘要到这一行：{why}")
+        if requests:
+            return memories_step(c, s, seq, said, lines, None)
         return lines, f"断在摘要：{why}。"
     d = c.execute("SELECT * FROM digests WHERE session_id=? AND from_seq<=? AND to_seq>=? ORDER BY id DESC LIMIT 1",
                   (s["id"], seq, seq)).fetchone()
@@ -208,7 +216,10 @@ def trace_statement(c, cfg, event) -> tuple[list[str], str]:
             else:
                 conclusion = "通过了合并。"
 
-    # 3. memories now
+    return memories_step(c, s, seq, said, lines, conclusion)
+
+
+def memories_step(c, s, seq, said, lines, conclusion) -> tuple[list[str], str]:
     made = memories_from(c, s["id"], seq)
     related = [m for m in made if overlap(said, m["quote"] or "") >= 0.3 or same_words(said[:30], m["quote"] or "")]
     if related:
@@ -219,6 +230,9 @@ def trace_statement(c, cfg, event) -> tuple[list[str], str]:
         live = [m for m in related if m["status"] in mem.LIVE]
         if live:
             return lines, "记住了：" + "、".join(f"‹{m['id'][:8]}›「{m['title']}」" for m in live) + "。"
+        waiting = [m for m in related if m["status"] == "review"]
+        if waiting:
+            return lines, "等你决定：" + "、".join(f"‹{m['id'][:8]}›「{m['title']}」" for m in waiting) + " 在“待审核”里。"
         return lines, "曾经记住，后来不再有效：" + "；".join(f"「{m['title']}」{STATUS.get(m['status'], m['status'])}" for m in related) + "。"
     deleted = [r for r in c.execute("SELECT * FROM deleted_memories") if overlap(said, r["content"] or "") >= 0.4]
     if deleted:

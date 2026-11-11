@@ -751,7 +751,8 @@ def has_pending_work(cfg=None, trigger="manual") -> bool:
     c = conn()
     try:
         eligible, _ = digest_candidates(c, cfg)
-        return bool(eligible or (pending_inputs(c) and should_consolidate(c, cfg, trigger)) or should_review(c, cfg, trigger))
+        requests = c.execute("SELECT COUNT(*) FROM remember_requests WHERE status='pending'").fetchone()[0]
+        return bool(eligible or requests or (pending_inputs(c) and should_consolidate(c, cfg, trigger)) or should_review(c, cfg, trigger))
     finally:
         c.close()
 
@@ -781,6 +782,8 @@ def run_pipeline(trigger="manual") -> dict:
             JOB["result"] = totals
             return {"ok": True, "skipped": True, "reason": "unchanged", **totals}
         totals["lifecycle"] = lifecycle()
+        import remember  # noqa: PLC0415 - remember imports this module
+        totals["remember_requests"] = remember.process_pending(cfg)  # left over, e.g. from before a restart
         advance("digest")
         while (r := digest_step(cfg, trigger)) and (r["digests"] or r["skipped"]):
             totals["digests"] += r["digests"]

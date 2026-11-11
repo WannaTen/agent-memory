@@ -129,6 +129,8 @@ CREATE TABLE IF NOT EXISTS batches(id INTEGER PRIMARY KEY AUTOINCREMENT, kind TE
   status TEXT, stats TEXT, error TEXT, output TEXT);
 CREATE TABLE IF NOT EXISTS deleted_memories(id TEXT PRIMARY KEY, kind TEXT, scope TEXT, title TEXT, content TEXT, origin TEXT,
   deleted_at TEXT);
+CREATE TABLE IF NOT EXISTS remember_requests(id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT, agent TEXT, cwd TEXT, content TEXT, said TEXT,
+  session_id TEXT, seq INTEGER, status TEXT, batch_id INTEGER, memory_ids TEXT, note TEXT, finished_at TEXT);
 CREATE TABLE IF NOT EXISTS cases(id INTEGER PRIMARY KEY AUTOINCREMENT, expect TEXT, kinds TEXT, statement TEXT, note TEXT, source TEXT,
   session_id TEXT, from_seq INTEGER, to_seq INTEGER, digest_id INTEGER, header TEXT, digest TEXT, user_text TEXT, observed_at TEXT,
   projects TEXT, created_at TEXT);
