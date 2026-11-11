@@ -100,6 +100,17 @@ python3 ~/.agents/skills/agent-memory/scripts/amh.py install --url http://127.0.
 
 规则细节见 [docs/memory-design.md](docs/memory-design.md#6-使用)。
 
+## 为什么记住了、为什么没记住
+
+```bash
+amh trace 你说过的原话          # 会话 → 摘要 → 合并批次 → 记忆，第一个打 ✗ 的环节就是原因
+amh trace 87a017d5              # 一条记忆的来源和经过
+amh case add 原话 --expect record|skip [--kinds user]   # 存成案例
+amh replay [--instructions "试用的补充要求"]            # 用案例检查规则，不写入记忆（调用模型）
+```
+
+见 [docs/memory-design.md](docs/memory-design.md#7-诊断和改进)。产品定位和路线图见 [docs/roadmap.md](docs/roadmap.md)。
+
 改了摘要提示词之后，可以在设置里点 **重新摘要近期会话**（`POST /api/redigest`）：删除 `summarize_since_days` 内会话的旧摘要，下次更新记忆时按当前提示词重写。记忆和证据不受影响，因为证据指向会话行号而不是摘要。
 
 扫描会持久保存来源指纹（文件列表、大小和修改时间等），无变化时跳过内容读取与解析；重建索引可强制重读。仍会轻量检查文件元数据，以发现新增会话。命令来源没有可检查的文件时间，需要运行命令后按记录去重。

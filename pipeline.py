@@ -6,6 +6,7 @@ actually changes.
 """
 from __future__ import annotations
 
+import hashlib
 import itertools
 import json
 import threading
@@ -208,6 +209,17 @@ def start_batch(c, kind, trigger) -> int:
     return bid
 
 
+def record_trace(c, bid, stats=None, **data):
+    """What a batch worked on and what became of each op, for diagnose.py; results leave the stats."""
+    if stats is not None and "results" in stats:
+        data["results"] = stats.pop("results")
+    c.execute("UPDATE batches SET trace=? WHERE id=?", (json.dumps(data, ensure_ascii=False), bid))
+
+
+def prompt_version(text: str) -> str:
+    return hashlib.sha1(text.encode()).hexdigest()[:10]
+
+
 def ask(c, bid, command, prompt, timeout) -> dict:
     """Run the agent and keep its parsed answer on the batch, so a run can be checked afterwards."""
     result = run_agent(command, prompt, timeout)
@@ -329,26 +341,32 @@ def digest_step(cfg, trigger) -> dict | None:
             return None
 
         def work(bid):
-            result = ask(c, bid, cfg["digest_agent_command"] or cfg["memory_agent_command"], stage_prompt(cfg, "digest", DIGEST_PROMPT) + "\n" + "\n\n".join(blocks),
+            base = stage_prompt(cfg, "digest", DIGEST_PROMPT)
+            result = ask(c, bid, cfg["digest_agent_command"] or cfg["memory_agent_command"], base + "\n" + "\n\n".join(blocks),
                                cfg["memory_agent_timeout_seconds"])
             answers = {str(d.get("session")): d for d in result.get("digests") or [] if isinstance(d, dict)}
             done = skipped = 0
+            sessions = {p["alias"]: {"session": p["session"]["id"], "from_seq": p["from_seq"], "to_seq": p["to_seq"]} for p in picked}
             for p in picked:
                 d, s = answers.get(p["alias"]) or {}, p["session"]
                 body = str(d.get("digest") or "").strip()
                 if d.get("skip") is True and not body:
                     c.execute("UPDATE sessions SET digested_seq=? WHERE id=?", (p["to_seq"], s["id"]))
+                    sessions[p["alias"]]["outcome"] = "skip"
                     skipped += 1
                     continue
                 if not body:
+                    sessions[p["alias"]]["outcome"] = "missing"
                     continue
                 projects = digest_projects(c, s, p["touched"], d.get("project"))
                 c.execute("""INSERT INTO digests(session_id, project, projects, from_seq, to_seq, ts_start, ts_end, body, batch_id, created_at)
                              VALUES(?,?,?,?,?,?,?,?,?,?)""",
                           (s["id"], projects[0] if projects else s["project"], json.dumps(projects, ensure_ascii=False), p["from_seq"],
                            p["to_seq"], p["ts_start"], p["ts_end"], redact(clip(body, 4000)), bid, now_iso()))
+                sessions[p["alias"]].update(outcome="digest", digest=c.execute("SELECT last_insert_rowid()").fetchone()[0])
                 c.execute("UPDATE sessions SET digested_seq=? WHERE id=?", (p["to_seq"], s["id"]))
                 done += 1
+            record_trace(c, bid, inputs=sessions, prompt=prompt_version(base))
             return {"sessions": len(picked), "digests": done, "skipped": skipped}
 
         return in_batch(c, "digest", trigger, work)
@@ -371,15 +389,29 @@ def redigest(c, cfg) -> dict:
 
 def pending_inputs(c) -> list[dict]:
     """Unconsumed digests, oldest first. Other agents' own memories are shown in the UI, not consolidated."""
-    items = []
-    for d in c.execute("SELECT d.*, s.source FROM digests d LEFT JOIN sessions s ON s.id=d.session_id WHERE d.consumed_at IS NULL"):
-        projects = [p for p in dict.fromkeys([d["project"], *json.loads(d["projects"] or "[]")]) if p]  # project wins after a rename
-        also = f" · 涉及：{'、'.join(projects[1:])}" if len(projects) > 1 else ""
-        items.append({"type": "digest", "row": d, "observed_at": d["ts_end"] or d["created_at"], "projects": projects,
-                      "header": f"会话摘要 · {d['source'] or '-'} · project={d['project'] or '-'}{also} · {(d['ts_end'] or '')[:10]}",
-                      "text": d["body"]})
+    items = [digest_item(d) for d in c.execute("SELECT d.*, s.source FROM digests d LEFT JOIN sessions s ON s.id=d.session_id WHERE d.consumed_at IS NULL")]
     items.sort(key=lambda i: i["observed_at"] or "")
     return items
+
+
+def digest_item(d) -> dict:
+    """A digest as consolidation sees it: header line, text and projects."""
+    projects = [p for p in dict.fromkeys([d["project"], *json.loads(d["projects"] or "[]")]) if p]  # project wins after a rename
+    also = f" · 涉及：{'、'.join(projects[1:])}" if len(projects) > 1 else ""
+    return {"type": "digest", "row": d, "observed_at": d["ts_end"] or d["created_at"], "projects": projects,
+            "header": f"会话摘要 · {d['source'] or '-'} · project={d['project'] or '-'}{also} · {(d['ts_end'] or '')[:10]}",
+            "text": d["body"]}
+
+
+def consolidate_prompt(c, cfg, blocks, scopes, projects, mem_text, instructions=None) -> tuple[str, str]:
+    """(base, full prompt). instructions replaces the configured extra instructions, to try a rule before saving it."""
+    stage_cfg = cfg if instructions is None else {**cfg, "consolidate_instructions": instructions}
+    base = stage_prompt(stage_cfg, "consolidate", CONSOLIDATE_PROMPT.replace("{kinds}", kind_list(cfg), 1))
+    prompt = (base
+              + "\n## 已有记忆\n" + mem_text + "\n\n## 用户删除或归档过的记忆\n" + REJECTED_NOTE + rejected_context(c, scopes)
+              + "\n\n## 已有说明文件\n" + instruction_context(c, cfg, projects)
+              + "\n\n## 输入\n" + "\n\n".join(blocks))
+    return base, prompt
 
 
 def user_text(c, session_id, from_seq, to_seq) -> str:
@@ -456,17 +488,16 @@ def consolidate_step(cfg, trigger) -> dict | None:
             room -= block_len
         scopes = {"global"} | {f"project:{p}" for it in picked for p in it["projects"]}
         mem_aliases, mem_text = memory_context(c, cfg, sorted(scopes))
-        prompt = (stage_prompt(cfg, "consolidate", CONSOLIDATE_PROMPT.replace("{kinds}", kind_list(cfg), 1))
-                  + "\n## 已有记忆\n" + mem_text + "\n\n## 用户删除或归档过的记忆\n" + REJECTED_NOTE + rejected_context(c, scopes)
-                  + "\n\n## 已有说明文件\n" + instruction_context(c, cfg, {p for it in picked for p in it["projects"]})
-                  + "\n\n## 输入\n" + "\n\n".join(blocks))
+        base, prompt = consolidate_prompt(c, cfg, blocks, scopes, {p for it in picked for p in it["projects"]}, mem_text)
 
         def work(bid):
             result = ask(c, bid, cfg["memory_agent_command"], prompt, cfg["memory_agent_timeout_seconds"])
             stats = mem.apply_ops(c, cfg, result.get("ops"), inputs, mem_aliases, bid)
             now = now_iso()
             for it in picked:
-                c.execute("UPDATE digests SET consumed_at=? WHERE id=?", (now, it["row"]["id"]))
+                c.execute("UPDATE digests SET consumed_at=?, consumed_batch=? WHERE id=?", (now, bid, it["row"]["id"]))
+            record_trace(c, bid, stats, inputs={f"D{i + 1}": {"digest": it["row"]["id"]} for i, it in enumerate(picked)},
+                         memories=mem_aliases, prompt=prompt_version(base))
             stats["demoted"] = mem.enforce_caps(c, cfg, bid)
             stats["inputs"] = len(picked)
             return stats
@@ -528,7 +559,7 @@ def build_review_batch(c, cfg, memories):
         alias = f"D{len(inputs) + 1}"
         room -= len(block) + 2
         digest_alias[d["id"]] = alias
-        inputs[alias] = {"source_kind": "session", "ref": d["session_id"], "from_seq": d["from_seq"], "to_seq": d["to_seq"],
+        inputs[alias] = {"source_kind": "session", "ref": d["session_id"], "from_seq": d["from_seq"], "to_seq": d["to_seq"], "digest": d["id"],
                          "text": d["body"], "observed_at": d["ts_end"] or d["created_at"], "projects": projects,
                          "user_text": user_text(c, d["session_id"], d["from_seq"], d["to_seq"])}
         blocks.append(block)
@@ -569,7 +600,8 @@ def review_step(cfg, trigger) -> dict | None:
         if not due:
             return None
         aliases, mem_text, inputs, blocks, projects = build_review_batch(c, cfg, due)
-        prompt = (stage_prompt(cfg, "review", REVIEW_PROMPT.replace("{kinds}", kind_list(cfg), 1))
+        base = stage_prompt(cfg, "review", REVIEW_PROMPT.replace("{kinds}", kind_list(cfg), 1))
+        prompt = (base
                   + "\n## 要复查的记忆\n" + mem_text
                   + "\n\n## 用户删除或归档过的记忆\n" + REJECTED_NOTE + rejected_context(c, {"global"} | {f"project:{p}" for p in projects})
                   + "\n\n## 已有说明文件\n" + instruction_context(c, cfg, projects)
@@ -579,6 +611,7 @@ def review_step(cfg, trigger) -> dict | None:
             result = ask(c, bid, cfg["memory_agent_command"], prompt, cfg["memory_agent_timeout_seconds"])
             stats = mem.apply_review(c, cfg, result.get("ops"), inputs, aliases, bid)
             stats["reviewed"] = len(aliases)
+            record_trace(c, bid, stats, inputs={a: {"digest": v["digest"]} for a, v in inputs.items()}, memories=aliases, prompt=prompt_version(base))
             return stats
 
         return in_batch(c, "review", trigger, work)

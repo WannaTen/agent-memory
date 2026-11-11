@@ -239,18 +239,32 @@ def propose(c, target, op, change, evidence, origin, reason, batch_id):
 def apply_ops(c, cfg, ops, inputs: dict, mem_aliases: dict, batch_id) -> dict:
     """Validate and apply a list of model operations; invalid ones are rejected with a reason."""
     stats = {**{op: 0 for op in OPS if op != "noop"}, "proposals": 0, "rejected": []}
+    return run_ops(stats, ops, lambda op: apply_one(c, cfg, op, inputs, mem_aliases, batch_id, stats))
+
+
+def run_ops(stats, ops, apply) -> dict:
+    """Apply each op and note what became of it in stats["results"], so a run can be traced afterwards."""
+    results = []
     for i, op in enumerate(ops if isinstance(ops, list) else []):
+        op = op if isinstance(op, dict) else {}
+        before = {k: v for k, v in stats.items() if isinstance(v, int)}
+        entry = {"n": i + 1, "op": op.get("op"), "id": op.get("id"), "title": op.get("title"),
+                 "inputs": sorted({str(e.get("input")) for e in op.get("evidence") or [] if isinstance(e, dict)})}
         try:
-            apply_one(c, cfg, op if isinstance(op, dict) else {}, inputs, mem_aliases, batch_id, stats)
+            entry["memory"] = apply(op)
+            entry["outcome"] = next((k for k, v in stats.items() if isinstance(v, int) and v > before.get(k, 0)), "noop")
         except Rejected as e:
             stats["rejected"].append(f"#{i + 1} {e}")
+            entry.update(outcome="rejected", reason=str(e))
+        results.append(entry)
+    stats["results"] = results
     return stats
 
 
 def apply_one(c, cfg, op, inputs, mem_aliases, batch_id, stats):
     name = op.get("op")
     if name == "noop":
-        return
+        return None
     if name not in OPS:
         raise Rejected(f"未知操作 {name!r}")
     evidence = resolve_evidence(op.get("evidence"), inputs)
@@ -283,7 +297,7 @@ def apply_one(c, cfg, op, inputs, mem_aliases, batch_id, stats):
             for e in evidence:
                 add_evidence(c, mid, e, "add", batch_id)
             stats["add"] += 1
-            return
+            return mid
     else:
         target = get(c, mem_aliases.get(str(op.get("id") or "")))
         if not target:
@@ -299,7 +313,7 @@ def apply_one(c, cfg, op, inputs, mem_aliases, batch_id, stats):
             fields["origin"] = "explicit"
         update_memory(c, target["id"], "model", "confirm", batch_id, **fields)
         stats["confirm"] += 1
-        return
+        return target["id"]
 
     if name in ("revise", "supersede") and not change["content"]:
         raise Rejected(f"{name} 缺少新内容")
@@ -307,9 +321,10 @@ def apply_one(c, cfg, op, inputs, mem_aliases, batch_id, stats):
     if reason:
         propose(c, target, name, change, evidence, origin, reason, batch_id)
         stats["proposals"] += 1
-        return
-    modify(c, target, name, change, evidence, origin, "model", batch_id)
+        return target["id"]
+    mid = modify(c, target, name, change, evidence, origin, "model", batch_id)
     stats[name] += 1
+    return mid
 
 
 # ---- review ----------------------------------------------------------------------------
@@ -319,11 +334,7 @@ def apply_review(c, cfg, ops, inputs: dict, mem_aliases: dict, batch_id) -> dict
     title or certainty without evidence, but new content needs evidence; retire needs a reason.
     Every memory shown counts as reviewed, whatever the model said about it."""
     stats = {"kept": 0, "revise": 0, "retire": 0, "proposals": 0, "rejected": []}
-    for i, op in enumerate(ops if isinstance(ops, list) else []):
-        try:
-            review_one(c, cfg, op if isinstance(op, dict) else {}, inputs, mem_aliases, batch_id, stats)
-        except Rejected as e:
-            stats["rejected"].append(f"#{i + 1} {e}")
+    run_ops(stats, ops, lambda op: review_one(c, cfg, op, inputs, mem_aliases, batch_id, stats))
     now = now_iso()
     for mid in mem_aliases.values():
         c.execute("UPDATE memories SET reviewed_at=? WHERE id=?", (now, mid))
@@ -341,7 +352,7 @@ def review_one(c, cfg, op, inputs, mem_aliases, batch_id, stats):
         raise Rejected(f"{name} 的目标已不是有效记忆")
     if name == "keep":
         stats["kept"] += 1
-        return
+        return target["id"]
     evidence = resolve_evidence(op.get("evidence"), inputs)
     change = {"title": clean(op.get("title"), 120) or target["title"], "content": clean(op.get("content")) or target["content"],
               "reason": clean(op.get("reason"), 300)}
@@ -360,7 +371,7 @@ def review_one(c, cfg, op, inputs, mem_aliases, batch_id, stats):
             raise Rejected("修改内容需要引用输入作为证据")
         if not touches_content and all(change.get(k) in (None, target[k]) for k in ("title", "kind", "certainty")):
             stats["kept"] += 1
-            return
+            return target["id"]
         origin = decide_origin(op.get("origin"), evidence) if touches_content else target["origin"]
     if target["pinned"] or target["user_edited"]:
         reason = "固定或手动修改过的记忆"
@@ -369,9 +380,10 @@ def review_one(c, cfg, op, inputs, mem_aliases, batch_id, stats):
     if reason:
         propose(c, target, name, change, evidence, origin, reason, batch_id)
         stats["proposals"] += 1
-        return
+        return target["id"]
     modify(c, target, name, change, evidence, origin, "model", batch_id)
     stats[name] += 1
+    return target["id"]
 
 
 # ---- compaction ----------------------------------------------------------------------

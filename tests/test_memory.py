@@ -13,9 +13,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import adapters  # noqa: E402
 import agent  # noqa: E402
+import diagnose  # noqa: E402
 import imports  # noqa: E402
 import memory as mem  # noqa: E402
 import pipeline  # noqa: E402
+import replay  # noqa: E402
 import store  # noqa: E402
 
 TMP = Path(tempfile.mkdtemp(prefix="amh-mem-"))
@@ -454,6 +456,81 @@ class PipelineTest(unittest.TestCase):
         self.assertEqual(pipeline.consolidate_step(cfg, "manual")["inputs"], 1)
         out = c.execute("SELECT output FROM batches WHERE kind='consolidate' ORDER BY id").fetchone()[0]
         self.assertEqual(json.loads(out)["ops"][0]["op"], "add")
+        c.close()
+
+    def trace(self, query):
+        c = store.conn()
+        try:
+            return diagnose.trace(c, store.config(), query)
+        finally:
+            c.close()
+
+    def test_trace_follows_a_sentence_through_the_pipeline(self):
+        self.write_session("s1", msg("user", "以后都用中文回复"), msg("user", "好"))
+        store.scan()
+        self.assertIn("结论：断在摘要：已经满足摘要条件，还没轮到：自动更新是关的", self.trace("以后都用中文回复"))
+        pipeline.digest_step(store.config(), "manual")
+        out = self.trace("以后都用中文回复")
+        self.assertIn("1 摘要 ✓", out)
+        self.assertIn("结论：还没走到合并：摘要还没合并", out)
+        pipeline.consolidate_step(store.config(), "manual")
+        c = store.conn()
+        batch = c.execute("SELECT * FROM batches WHERE kind='consolidate'").fetchone()
+        trace = json.loads(batch["trace"])
+        self.assertEqual(c.execute("SELECT consumed_batch FROM digests").fetchone()[0], batch["id"])
+        self.assertEqual(trace["inputs"], {"D1": {"digest": 1}})
+        self.assertEqual([(r["op"], r["outcome"], r["inputs"]) for r in trace["results"]], [("add", "add", ["D1"])])
+        self.assertNotIn("results", json.loads(batch["stats"]))
+        mid = trace["results"][0]["memory"]
+        c.close()
+        out = self.trace("以后都用中文回复")
+        self.assertIn(f"批次 {batch['id']}", out)
+        self.assertIn("add 语言 → 已新增", out)
+        self.assertIn(f"结论：记住了：‹{mid[:8]}›「语言」", out)
+        memory = self.trace(mid[:8])
+        self.assertIn("用户原话", memory)
+        self.assertIn(f"批次 {batch['id']}", memory)
+
+    def test_trace_names_the_step_that_dropped_it(self):
+        (self.src / "reply.json").write_text(json.dumps({"consolidate": {"ops": [{"op": "add", "content": "无证据"}]}}, ensure_ascii=False))
+        self.write_session("s1", msg("user", "以后都用中文回复"), msg("user", "好"))
+        store.scan()
+        pipeline.digest_step(store.config(), "manual")
+        pipeline.consolidate_step(store.config(), "manual")
+        out = self.trace("以后都用中文回复")
+        self.assertIn("模型没有为这句话做操作", out)
+        self.assertIn("结论：断在合并", out)
+        now = adapters.now_iso()
+        self.write_session("live", msg("user", "正在进行的一句话", now), msg("user", "第二句", now))
+        store.scan()
+        self.assertIn("会话还在进行", self.trace("正在进行的一句话"))
+        self.assertIn("没有在会话里找到", self.trace("从来没说过的内容xyz"))
+
+    def test_cases_replay_without_writing_memory(self):
+        self.write_session("s1", msg("user", "以后都用中文回复"), msg("user", "好"))
+        store.scan()
+        pipeline.digest_step(store.config(), "manual")
+        c = store.conn()
+        with self.assertRaises(ValueError):
+            replay.add_case(c, "从来没说过的话xyz", "record")
+        keep = replay.add_case(c, "以后都用中文回复", "record", note="长期偏好")
+        not_user = replay.add_case(c, "以后都用中文回复", "skip", ["user"])
+        never = replay.add_case(c, "以后都用中文回复", "skip")
+        self.assertEqual((keep["digest_id"], keep["statement"]), (1, "以后都用中文回复"))
+        self.assertIn("#1 应该记：「以后都用中文回复」 · 长期偏好", replay.list_cases(c))
+        run = replay.run_replay(c, store.config(), instructions="试用的规则")
+        self.assertEqual({r["case"]: r["ok"] for r in run["results"]}, {keep["id"]: True, not_user["id"]: True, never["id"]: False})
+        self.assertEqual(len([p for p in self.prompts() if "维护一个 agent" in p]), 1)  # one call for the shared digest
+        self.assertIn("试用的规则", self.prompts()[-1])
+        self.assertIn("## 已有记忆\n（暂无）", self.prompts()[-1])
+        self.assertEqual(c.execute("SELECT COUNT(*) FROM memories").fetchone()[0], 0)
+        text = replay.report(c, run)
+        self.assertIn("通过 2/3", text)
+        self.assertIn("✗ #3 不应该记", text)
+        run2 = replay.run_replay(c, store.config(), [never["id"]])
+        self.assertIn("上一次", replay.report(c, run2))
+        replay.remove_case(c, never["id"])
+        self.assertNotIn("#3", replay.list_cases(c))
         c.close()
 
     def test_sessions_in_progress_wait(self):

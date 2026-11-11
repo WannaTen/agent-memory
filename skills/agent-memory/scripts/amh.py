@@ -5,6 +5,10 @@
   amh show 编号…                               full text, confidence and sources
   amh brief [--project P | --cwd DIR]          what a session in that project starts with
   amh flag 编号 哪里不对                        report a memory that does not match what you see
+  amh trace 原话或编号                          why something was or was not remembered: session → digest → batch → memory
+  amh case add 原话 --expect record|skip        keep it as a case: what should (not) become a memory
+  amh case list | amh case rm 编号
+  amh replay [--case 编号…] [--instructions 文本]  run the cases through consolidation without writing memory
   amh hook [--agent NAME]                      SessionStart / UserPromptSubmit hook (JSON on stdin)
   amh install [claude codex droid] [--url URL] hooks + agent-memory skill + ~/.local/bin/amh
   amh uninstall [claude codex droid]
@@ -130,6 +134,26 @@ def cmd_brief(args):
 
 def cmd_flag(args):
     print(recall(args, "flag", ids=[args.id], query=" ".join(args.reason))["text"])
+
+
+def cmd_trace(args):
+    print(request(hub_url(args.url), "/api/trace", {"query": " ".join(args.query)}, timeout=60)["text"])
+
+
+def cmd_case(args):
+    if args.action == "add":
+        body = {"action": "add", "statement": " ".join(args.rest), "expect": args.expect,
+                "kinds": [k.strip() for k in (args.kinds or "").split(",") if k.strip()], "note": args.note or ""}
+    elif args.action == "rm":
+        body = {"action": "remove", "id": (args.rest or [""])[0]}
+    else:
+        body = {"action": "list"}
+    print(request(hub_url(args.url), "/api/cases", body)["text"])
+
+
+def cmd_replay(args):
+    instructions = Path(args.instructions_file).read_text(encoding="utf-8") if args.instructions_file else args.instructions
+    print(request(hub_url(args.url), "/api/replay", {"cases": args.case or [], "instructions": instructions}, timeout=1800)["text"])
 
 
 def cmd_hook(args):
@@ -342,6 +366,21 @@ def main(argv=None):
     s.add_argument("id")
     s.add_argument("reason", nargs="+")
     s.set_defaults(fn=cmd_flag)
+    s = sub.add_parser("trace", help="查一句话为什么被记住或没被记住，或一条记忆的来龙去脉")
+    s.add_argument("query", nargs="+")
+    s.set_defaults(fn=cmd_trace)
+    s = sub.add_parser("case", help="案例：应该记或不应该记的一句话")
+    s.add_argument("action", choices=["add", "list", "rm"])
+    s.add_argument("rest", nargs="*", help="add：原话；rm：编号")
+    s.add_argument("--expect", choices=["record", "skip"], default="record")
+    s.add_argument("--kinds", help="逗号分隔；record 时限定记成哪几类，skip 时不许记成哪几类")
+    s.add_argument("--note")
+    s.set_defaults(fn=cmd_case)
+    s = sub.add_parser("replay", help="用当前或试用的规则重放案例，不写入记忆（会调用模型）")
+    s.add_argument("--case", action="append", help="只重放这些编号，可重复")
+    s.add_argument("--instructions", help="试用的合并补充要求，不保存")
+    s.add_argument("--instructions-file")
+    s.set_defaults(fn=cmd_replay)
     s = sub.add_parser("hook", help="agent hook，从 stdin 读事件")
     s.add_argument("--agent", default="")
     s.set_defaults(fn=cmd_hook)

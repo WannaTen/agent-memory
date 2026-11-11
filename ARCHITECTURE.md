@@ -8,6 +8,8 @@
 | `memory.py` | 记忆核心，不调用模型：校验并执行操作、证据、版本、生命周期、整理、用户操作 |
 | `pipeline.py` | 调用模型的步骤（摘要、合并、整理、汇总）和后台任务 |
 | `agent.py` | 调用 code agent 命令并解析 JSON |
+| `diagnose.py` | 溯源，不调用模型：一句话从会话、摘要、合并批次到记忆的经过，或一条记忆的来源和变化 |
+| `replay.py` | 案例库和重放：用当前或试用的规则重跑案例，只看模型会怎么做，不写入记忆 |
 | `recall.py` | 把记忆交给 agent：会话简报、按消息补充、搜索、展开、报告，不调用模型 |
 | `skills/agent-memory/` | 独立的 skill 包，可以用 `npx skills` 安装：`SKILL.md` 和 agent 端命令 `scripts/amh.py`（只用标准库，经 HTTP 调用 hub：hook 处理、`search` / `show` / `flag`、安装 hooks） |
 | `amh.py` | 指向 `skills/agent-memory/scripts/amh.py` 的快捷入口 |

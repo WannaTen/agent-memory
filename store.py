@@ -129,6 +129,11 @@ CREATE TABLE IF NOT EXISTS batches(id INTEGER PRIMARY KEY AUTOINCREMENT, kind TE
   status TEXT, stats TEXT, error TEXT, output TEXT);
 CREATE TABLE IF NOT EXISTS deleted_memories(id TEXT PRIMARY KEY, kind TEXT, scope TEXT, title TEXT, content TEXT, origin TEXT,
   deleted_at TEXT);
+CREATE TABLE IF NOT EXISTS cases(id INTEGER PRIMARY KEY AUTOINCREMENT, expect TEXT, kinds TEXT, statement TEXT, note TEXT, source TEXT,
+  session_id TEXT, from_seq INTEGER, to_seq INTEGER, digest_id INTEGER, header TEXT, digest TEXT, user_text TEXT, observed_at TEXT,
+  projects TEXT, created_at TEXT);
+CREATE TABLE IF NOT EXISTS replays(id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT, prompt TEXT, instructions TEXT, results TEXT, passed INTEGER,
+  total INTEGER, output TEXT, error TEXT);
 CREATE TABLE IF NOT EXISTS recalls(id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT, op TEXT, agent TEXT, session_id TEXT, project TEXT,
   query TEXT, memory_id TEXT);
 CREATE INDEX IF NOT EXISTS event_session ON events(session_id, seq, sub);
@@ -231,10 +236,11 @@ def conn() -> sqlite3.Connection:
     if "digested_seq" not in columns["sessions"] or "scope" not in columns["memories"]:
         c.close()
         raise RuntimeError(f"{DB} 是旧版数据库，请删除后重新扫描")
-    for table, column in (("events", "cwd"), ("digests", "projects"), ("memories", "certainty"), ("memories", "reviewed_at"),
-                          ("batches", "output")):
+    for table, column, kind in (("events", "cwd", "TEXT"), ("digests", "projects", "TEXT"), ("digests", "consumed_batch", "INTEGER"),
+                                ("memories", "certainty", "TEXT"), ("memories", "reviewed_at", "TEXT"), ("batches", "output", "TEXT"),
+                                ("batches", "trace", "TEXT")):
         if column not in columns[table]:
-            c.execute(f"ALTER TABLE {table} ADD COLUMN {column} TEXT")
+            c.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
     return c
 
 
