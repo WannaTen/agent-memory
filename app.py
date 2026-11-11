@@ -14,6 +14,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import memory as mem
 import diagnose
+import forget
 import pipeline
 import recall
 import remember
@@ -199,6 +200,7 @@ class Handler(BaseHTTPRequestHandler):
             "/api/proposal": lambda: with_conn(lambda c: mem.resolve_proposal(c, body.get("id"), bool(body.get("accept"))) or {"ok": True},
                                                commit=True),
             "/api/remember": lambda: remember_request(body),
+            "/api/forget": lambda: with_conn(lambda c: forget.forget(c, config(), body), commit=True),
             "/api/trace": lambda: with_conn(lambda c: {"text": diagnose.trace(c, config(), str(body.get("query") or ""))}),
             "/api/recall": lambda: with_conn(lambda c: recall.call(c, config(), body), commit=True),
             "/api/session/delete": lambda: with_conn(lambda c: {"ok": True, **mem.delete_session(c, str(body.get("id") or ""))}, commit=True),

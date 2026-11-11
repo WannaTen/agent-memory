@@ -14,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import adapters  # noqa: E402
 import agent  # noqa: E402
 import diagnose  # noqa: E402
+import forget  # noqa: E402
 import imports  # noqa: E402
 import memory as mem  # noqa: E402
 import pipeline  # noqa: E402
@@ -135,6 +136,19 @@ class CoreTest(unittest.TestCase):
         self.assertEqual((listed[old["id"]]["status_note"], listed[new["id"]]["status_note"]), ("被「英文」取代：用户改了主意", ""))
         self.c.execute("UPDATE memory_versions SET note='' WHERE memory_id=?", (old["id"],))  # changed before reasons were kept
         self.assertEqual(mem.status_note(self.c, mem.get(self.c, old["id"])), "被「英文」取代")
+
+    def test_aliases_come_with_writes_and_reviews_add_them_even_to_protected_memories(self):
+        r = self.apply([{"op": "add", "title": "语言", "content": "始终用中文回复", "aliases": ["中文", "Chinese", " "], "origin": "explicit",
+                         "evidence": [{"input": "D1", "quote": "以后都用中文回复"}]}])
+        m = self.c.execute("SELECT * FROM memories").fetchone()
+        self.assertEqual(mem.aliases_of(m), ["中文", "Chinese"])
+        mem.user_action(self.c, m["id"], "pin")
+        stats = mem.apply_review(self.c, self.cfg, [{"op": "revise", "id": "M1", "aliases": ["Chinese", "zh", "简体"], "reason": "补别名"}],
+                                 {}, {"M1": m["id"]}, None)
+        self.assertEqual((stats["aliases"], stats["proposals"]), (1, 0))
+        self.assertEqual(mem.aliases_of(mem.get(self.c, m["id"])), ["Chinese", "zh", "简体"])
+        stats = mem.apply_review(self.c, self.cfg, [{"op": "revise", "id": "M1", "aliases": ["Chinese", "zh", "简体"]}], {}, {"M1": m["id"]}, None)
+        self.assertEqual(stats["kept"], 1)
 
     def test_pinned_or_explicit_memories_only_get_proposals(self):
         _, m = self.add()
@@ -416,7 +430,7 @@ class PipelineTest(unittest.TestCase):
         r = pipeline.review_step(cfg, "manual")
         self.assertEqual((r["reviewed"], r["retire"]), (1, 1))
         prompt = self.prompts()[-1]
-        self.assertIn("M1 [environment] global · 语言：始终用中文回复（最近确认 2026-10-01，推断）", prompt)
+        self.assertIn("M1 [environment] global · 语言：始终用中文回复（最近确认 2026-10-01，推断，缺别名）", prompt)
         self.assertIn("证据：「以后都用中文回复」（D1）", prompt)
         self.assertIn("### D2 · 会话摘要", prompt)
         self.assertIn("## 用户删除或归档过的记忆\n", prompt)
@@ -572,6 +586,32 @@ class PipelineTest(unittest.TestCase):
         out = self.trace("你觉得有意思的，直接给我点个收藏")
         self.assertIn(f"0 用户要求记住 · 请求 #{rid}", out)
         self.assertIn("结论：记住了：", out)
+
+    def test_forget_archives_what_the_user_named_and_lists_what_rests_on_the_same_words(self):
+        now = adapters.now_iso()
+        self.write_session("live", msg("user", "以后都用中文回复", now), msg("user", "把用中文那条忘掉吧，现在改英文了", now))
+        store.scan()
+        c = store.conn()
+        inputs = {"D1": {**session_input("claude:-proj/live", "用户原话：「以后都用中文回复」"), "projects": ["proj"]}}
+        mem.apply_ops(c, store.config(), [
+            {"op": "add", "kind": "user", "title": "中文", "content": "始终用中文回复", "evidence": [{"input": "D1", "quote": "以后都用中文回复"}]},
+            {"op": "add", "kind": "practice", "title": "文档用中文", "content": "文档也用中文写", "evidence": [{"input": "D1", "quote": "以后都用中文回复"}]},
+        ], inputs, {}, None)
+        lang = c.execute("SELECT id FROM memories WHERE title='中文'").fetchone()[0]
+        docs = c.execute("SELECT id FROM memories WHERE title='文档用中文'").fetchone()[0]
+        with self.assertRaises(ValueError):  # the user never said so
+            forget.forget(c, store.config(), {"ids": [lang[:8]], "said": "这条记忆删掉"})
+        out = forget.forget(c, store.config(), {"ids": [lang[:8]], "said": "把用中文那条忘掉吧", "agent": "claude"})
+        self.assertEqual(out["ids"], [lang])
+        self.assertIn("已忘掉", out["text"])
+        self.assertIn(f"‹{docs[:8]}›「文档用中文」", out["text"])  # same words, so ask
+        m = mem.get(c, lang)
+        self.assertEqual(m["status"], "archived")
+        self.assertIn("用户在会话里要求忘掉：「把用中文那条忘掉吧」", mem.status_note(c, m))
+        self.assertEqual([r["title"] for r in mem.rejected_by_user(c)], ["中文"])  # a lesson now
+        self.assertEqual(mem.get(c, docs)["status"], "active")
+        self.assertIn("已经不是有效记忆", forget.forget(c, store.config(), {"ids": [lang[:8]], "said": "把用中文那条忘掉吧"})["text"])
+        c.close()
 
     def test_a_declined_request_goes_to_the_user_not_away(self):
         now = adapters.now_iso()

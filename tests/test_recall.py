@@ -87,6 +87,12 @@ class RecallTest(unittest.TestCase):
         # Other projects' memories are only found by searching.
         self.assertEqual(self.call(op="prompt", project="paseo", session="s3", query="AIHOT 高峰费用为什么异常")["ids"], [])
 
+    def test_aliases_match_words_the_memory_never_uses(self):
+        self.c.execute("UPDATE memories SET aliases=? WHERE id=?", ('["上下文满了", "compact"]', self.compact))
+        out = self.call(op="prompt", project="paseo", session="a1", query="上下文满了怎么办")
+        self.assertEqual(out["ids"], [self.compact])
+        self.assertIn("别名：上下文满了、compact", self.call(op="show", ids=[self.compact])["text"])
+
     def test_search_covers_past_sessions(self):
         rows = [("claude:s1", "AIHOT", "排查高峰费用", "目标：查 AIHOT 高峰费用\n问题：宿主时钟快了 72 秒，请求提前放行\n结果：校时后加了五分钟余量"),
                 ("claude:s2", "paseo", "压缩", "目标：调 paseo 压缩阈值\n结果：改成按 agent 类型配置"),

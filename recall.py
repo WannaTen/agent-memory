@@ -21,7 +21,7 @@ from store import in_agent_workdir, project_name
 # Injected text is wrapped in the tag Claude Code uses for its own reminders; adapters drop such blocks
 # when sessions are indexed, so injected memories never come back as evidence for themselves.
 TAG = "system-reminder"
-OPS = ("brief", "prompt", "search", "show", "flag")
+OPS = ("brief", "prompt", "search", "show", "flag")  # forget.py logs "forget" too
 # Which kinds matter most when there is no question yet; history is mostly looked up when needed.
 KIND_WEIGHT = {"user": 1.0, "environment": 1.0, "practice": 0.9, "works": 0.9, "agent": 0.7, "default": 0.6, "history": 0.5}
 SECTIONS = (("user", "关于用户"), ("environment", "环境"), ("works", "项目"), ("practice", "做法"), ("agent", "agent"),
@@ -63,12 +63,13 @@ def scope_factor(m, project: str) -> float:
 
 
 def rank(memories, query: str, project: str = "") -> list[tuple[float, int, dict]]:
-    """(score, matched terms, memory), best first. A term counts double in the title and weighs more
-    the fewer memories contain it; confidence and scope adjust the total."""
+    """(score, matched terms, memory), best first. A term counts double in the title or the aliases and
+    weighs more the fewer memories contain it; confidence and scope adjust the total."""
     qs = terms(query)
     if not qs or not memories:
         return []
-    docs = [(m, (m["title"] or "").lower(), " ".join([m["content"] or "", m["scope"], m["kind"] or ""]).lower()) for m in memories]
+    docs = [(m, " ".join([m["title"] or "", *mem.aliases_of(m)]).lower(), " ".join([m["content"] or "", m["scope"], m["kind"] or ""]).lower())
+            for m in memories]
     df = {t: sum(1 for _, title, body in docs if t in title or t in body) for t in qs}
     n = len(docs)
     out = []
@@ -252,6 +253,8 @@ def show(c, cfg, refs) -> tuple[str, list[str]]:
                 "用户明确表达" if m["origin"] == "explicit" else "推断", f"可信度 {mem.score(m, n, cfg):.2f}",
                 f"最近确认 {(m['last_confirmed_at'] or '')[:10]}", f"来源 {n} 个"]
         out = [f"‹{short(m['id'])}› {m['title']}", " · ".join(x for x in meta if x), m["content"] or ""]
+        if mem.aliases_of(m):
+            out.append("别名：" + "、".join(mem.aliases_of(m)))
         evidence = c.execute("""SELECT e.*, s.source, s.title AS session_title FROM evidence e LEFT JOIN sessions s ON s.id=e.ref
                                 WHERE e.memory_id=? ORDER BY e.observed_at DESC LIMIT 5""", (m["id"],)).fetchall()
         if evidence:

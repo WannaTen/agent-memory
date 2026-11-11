@@ -287,6 +287,7 @@ input.edit{height:36px;padding:0 12px}
 const translations = {
   "Recall": "调用",
   "Why: ": "原因：",
+  "Aliases": "别名",
   "Deleted by you": "你删除的",
   "DELETE_CONFIRM": "删除这条记忆及其证据和历史？标题和内容会留在“你删除的”里，让模型以后不再记类似的东西。",
   "Stop using as a lesson": "不再作为教训",
@@ -767,7 +768,8 @@ async function showDetail(id) {
   const evidence = d.evidence.map((e, i) => `<div class="line"><span class="evidence-n">[${i + 1}]</span><div class="rowmain"><div>「${esc(e.quote)}」${e.verified == 2 ? `<span class="verified" title="${esc(tr("Found word for word in the user's own message", '在用户自己的消息里逐字找到'))}">${icon('check')}</span>` : e.verified ? `<span class="verified in-digest" title="${esc(tr('Found word for word in the digest', '在摘要里逐字找到'))}">${icon('check')}</span>` : ''}</div><div class="rowmeta" title="${esc(e.ref)}">${esc(e.source_kind)} ${esc(e.ref)}${e.from_seq != null ? ` #${e.from_seq}–${e.to_seq}` : ''} · ${esc(t(e.op))} · ${ago(e.observed_at)}</div></div></div>`).join('');
   const history = d.versions.map(v => `<div class="line"><span class="evidence-n">${esc(t(v.op))}</span><div class="rowmain"><div>${esc(t(v.actor))} · ${ago(v.created_at)}${v.note ? ' · ' + esc(v.note) : ''}</div>${v.before && content(v.before) !== content(v.after) ? `<div class="rowbody">${esc(content(v.before))} → ${esc(content(v.after))}</div>` : ''}</div></div>`).join('');
   const reports = d.reports.map(r => `<div class="line"><span class="evidence-n">${esc(t("flag"))}</span><div class="rowmain"><div>${esc(r.query)}</div><div class="rowmeta">${esc([r.agent, ago(r.at)].filter(Boolean).join(' · '))}</div></div></div>`).join('');
-  row.querySelector('.slot').innerHTML = `<div class="detail">${reports ? `<h4>${t("Reports from agents")}</h4>${reports}` : ''}<h4>${t("Evidence")}</h4>${evidence || `<div class="line">${t("none")}</div>`}<h4>${t("History")}</h4>${history}</div>`;
+  const aliases = (() => { try { return JSON.parse(d.aliases || '[]'); } catch { return []; } })();
+  row.querySelector('.slot').innerHTML = `<div class="detail">${aliases.length ? `<h4>${t("Aliases")}</h4><div class="line">${esc(aliases.join('、'))}</div>` : ''}${reports ? `<h4>${t("Reports from agents")}</h4>${reports}` : ''}<h4>${t("Evidence")}</h4>${evidence || `<div class="line">${t("none")}</div>`}<h4>${t("History")}</h4>${history}</div>`;
 }
 
 function fillSettings() {

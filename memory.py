@@ -60,6 +60,20 @@ def clean(s, limit=2000) -> str:
     return redact(clip(" ".join(str(s or "").split()), limit))
 
 
+def clean_aliases(raw) -> list[str]:
+    if isinstance(raw, str):
+        raw = re.split(r"[、,，;；/]", raw)
+    out = [clean(a, 40) for a in raw if isinstance(raw, list) and str(a or "").strip()] if isinstance(raw, list) else []
+    return list(dict.fromkeys(a for a in out if a))[:8]
+
+
+def aliases_of(m) -> list[str]:
+    try:
+        return json.loads(dict(m).get("aliases") or "[]")
+    except ValueError:
+        return []
+
+
 def norm_scope(s) -> str:
     s = str(s or "").strip()
     if s.startswith("project:") and s[8:].strip():
@@ -206,13 +220,15 @@ def modify(c, target, op, change: dict, evidence, origin, actor, batch_id) -> st
                       content=change["content"], status="active" if evidence else target["status"],
                       last_confirmed_at=latest(target["last_confirmed_at"], observed),
                       certainty=change.get("certainty") or target["certainty"],
+                      aliases=json.dumps(change.get("aliases") or aliases_of(target), ensure_ascii=False),
                       origin="explicit" if "explicit" in (origin, target["origin"]) else "inferred")
         mid = target["id"]
     elif op == "supersede":
         title = change.get("title") or target["title"]
         mid = create_memory(c, actor, "supersede", batch_id, note=joined(f"取代「{target['title']}」", reason),
                             kind=change.get("kind") or target["kind"], scope=target["scope"], title=title, content=change["content"],
-                            origin=origin, certainty=change.get("certainty"), supersedes=target["id"], last_confirmed_at=observed)
+                            origin=origin, certainty=change.get("certainty"), supersedes=target["id"], last_confirmed_at=observed,
+                            aliases=json.dumps(change.get("aliases") or aliases_of(target), ensure_ascii=False))
         update_memory(c, target["id"], actor, "supersede", batch_id, note=joined(f"被「{title}」取代", reason),
                       status="superseded", superseded_by=mid)
     else:  # retire
@@ -276,6 +292,8 @@ def apply_one(c, cfg, op, inputs, mem_aliases, batch_id, stats):
         change["kind"] = op["kind"]
     if op.get("certainty") in CERTAINTY:
         change["certainty"] = op["certainty"]
+    if clean_aliases(op.get("aliases")):
+        change["aliases"] = clean_aliases(op.get("aliases"))
 
     if name == "add":
         if not change["content"]:
@@ -293,6 +311,7 @@ def apply_one(c, cfg, op, inputs, mem_aliases, batch_id, stats):
             name = "confirm" if target else name
         if not target:
             mid = create_memory(c, "model", "add", batch_id, kind=kind, scope=scope, title=change["title"], content=change["content"],
+                                aliases=json.dumps(change.get("aliases") or [], ensure_ascii=False),
                                 origin=origin, certainty=change.get("certainty"), last_confirmed_at=latest(*(e["observed_at"] for e in evidence)))
             for e in evidence:
                 add_evidence(c, mid, e, "add", batch_id)
@@ -333,7 +352,7 @@ def apply_review(c, cfg, ops, inputs: dict, mem_aliases: dict, batch_id) -> dict
     """Apply a review of existing memories. keep leaves a memory as it is; revise may fix kind,
     title or certainty without evidence, but new content needs evidence; retire needs a reason.
     Every memory shown counts as reviewed, whatever the model said about it."""
-    stats = {"kept": 0, "revise": 0, "retire": 0, "proposals": 0, "rejected": []}
+    stats = {"kept": 0, "revise": 0, "retire": 0, "proposals": 0, "aliases": 0, "rejected": []}
     run_ops(stats, ops, lambda op: review_one(c, cfg, op, inputs, mem_aliases, batch_id, stats))
     now = now_iso()
     for mid in mem_aliases.values():
@@ -360,6 +379,9 @@ def review_one(c, cfg, op, inputs, mem_aliases, batch_id, stats):
         change["kind"] = op["kind"]
     if op.get("certainty") in CERTAINTY:
         change["certainty"] = op["certainty"]
+    aliases = clean_aliases(op.get("aliases"))
+    if aliases:
+        change["aliases"] = aliases
     if name == "retire":
         if not change["reason"]:
             raise Rejected("retire 需要说明理由")
@@ -370,7 +392,13 @@ def review_one(c, cfg, op, inputs, mem_aliases, batch_id, stats):
         if touches_content and not evidence:
             raise Rejected("修改内容需要引用输入作为证据")
         if not touches_content and all(change.get(k) in (None, target[k]) for k in ("title", "kind", "certainty")):
-            stats["kept"] += 1
+            if aliases and aliases != aliases_of(target):
+                # Other names for the same thing change nothing it says, so even protected memories take them.
+                update_memory(c, target["id"], "model", "aliases", batch_id, note=change["reason"],
+                              aliases=json.dumps(aliases, ensure_ascii=False))
+                stats["aliases"] += 1
+            else:
+                stats["kept"] += 1
             return target["id"]
         origin = decide_origin(op.get("origin"), evidence) if touches_content else target["origin"]
     if target["pinned"] or target["user_edited"]:

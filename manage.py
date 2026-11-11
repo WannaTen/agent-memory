@@ -8,6 +8,7 @@ they do not decide what memory should keep or spend quota testing it.
   python3 manage.py case list
   python3 manage.py case rm 编号
   python3 manage.py replay [--case 编号 …] [--instructions 文本 | --instructions-file 文件]
+  python3 manage.py aliases          give aliases to memories that have none (one model call; reviews do it too)
 
 AMH_DATA selects the data directory, as for app.py.
 """
@@ -17,6 +18,7 @@ import argparse
 import sys
 from pathlib import Path
 
+import pipeline
 import replay
 from store import config, conn
 
@@ -34,7 +36,11 @@ def main(argv=None) -> int:
     s.add_argument("--case", action="append", type=int, help="只重放这些编号，可重复")
     s.add_argument("--instructions", help="试用的合并补充要求，不保存")
     s.add_argument("--instructions-file")
+    sub.add_parser("aliases", help="给还没有别名的记忆补别名（调用一次模型）")
     args = p.parse_args(argv)
+    if args.cmd == "aliases":
+        print(pipeline.alias_step(config()))
+        return 0
     c = conn()
     try:
         if args.cmd == "case":

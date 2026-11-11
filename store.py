@@ -116,7 +116,7 @@ CREATE TABLE IF NOT EXISTS imports(id TEXT PRIMARY KEY, source TEXT, path TEXT, 
   hash TEXT, updated_at TEXT, consumed_hash TEXT, removed_at TEXT);
 CREATE TABLE IF NOT EXISTS memories(id TEXT PRIMARY KEY, kind TEXT, scope TEXT, title TEXT, content TEXT, status TEXT, origin TEXT,
   pinned INTEGER DEFAULT 0, user_edited INTEGER DEFAULT 0, created_at TEXT, updated_at TEXT, last_confirmed_at TEXT, status_changed_at TEXT,
-  supersedes TEXT, superseded_by TEXT, merged_into TEXT, certainty TEXT, reviewed_at TEXT);
+  supersedes TEXT, superseded_by TEXT, merged_into TEXT, certainty TEXT, reviewed_at TEXT, aliases TEXT);
 CREATE TABLE IF NOT EXISTS evidence(id INTEGER PRIMARY KEY AUTOINCREMENT, memory_id TEXT, source_kind TEXT, ref TEXT, from_seq INTEGER,
   to_seq INTEGER, quote TEXT, verified INTEGER, observed_at TEXT, op TEXT, batch_id INTEGER, created_at TEXT, UNIQUE(memory_id, ref));
 CREATE TABLE IF NOT EXISTS memory_versions(id INTEGER PRIMARY KEY AUTOINCREMENT, memory_id TEXT, op TEXT, actor TEXT, batch_id INTEGER,
@@ -239,7 +239,7 @@ def conn() -> sqlite3.Connection:
         c.close()
         raise RuntimeError(f"{DB} 是旧版数据库，请删除后重新扫描")
     for table, column, kind in (("events", "cwd", "TEXT"), ("digests", "projects", "TEXT"), ("digests", "consumed_batch", "INTEGER"),
-                                ("memories", "certainty", "TEXT"), ("memories", "reviewed_at", "TEXT"), ("batches", "output", "TEXT"),
+                                ("memories", "certainty", "TEXT"), ("memories", "reviewed_at", "TEXT"), ("memories", "aliases", "TEXT"), ("batches", "output", "TEXT"),
                                 ("batches", "trace", "TEXT")):
         if column not in columns[table]:
             c.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")

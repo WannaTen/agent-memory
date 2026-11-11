@@ -7,6 +7,7 @@
   amh flag 编号 哪里不对                        report a memory that does not match what you see
   amh trace 原话或编号                          why something was or was not remembered: session → digest → batch → memory
   amh remember "要记的内容" --said "用户原话"      the user asked to remember something: the hub checks their words and consolidates now
+  amh forget 编号… --said "用户原话"             the user asked to forget these memories: they are archived and kept as a lesson
   amh hook [--agent NAME]                      SessionStart / UserPromptSubmit hook (JSON on stdin)
   amh install [claude codex droid] [--url URL] hooks + agent-memory skill + ~/.local/bin/amh
   amh uninstall [claude codex droid]
@@ -153,6 +154,11 @@ def cmd_remember(args):
             print(st["text"])
             return
     print(f"还在整理（请求 #{out['id']}），可以稍后用 amh trace 加原话查看结果。")
+
+
+def cmd_forget(args):
+    print(request(hub_url(args.url), "/api/forget", {"ids": args.ids, "said": args.said, "cwd": os.getcwd(),
+                                                       "agent": os.environ.get("AMH_AGENT", "cli")}, timeout=60)["text"])
 
 
 def cmd_hook(args):
@@ -376,6 +382,10 @@ def main(argv=None):
     s.add_argument("--said", required=True, help="用户的原话，逐字复制（可以只取关键的一段）")
     s.add_argument("--wait", type=int, default=150, help="最多等几秒整理结果")
     s.set_defaults(fn=cmd_remember)
+    s = sub.add_parser("forget", help="用户明确要求忘掉某条记忆时：归档并留作教训")
+    s.add_argument("ids", nargs="+", help="记忆编号，先用 amh search 找到")
+    s.add_argument("--said", required=True, help="用户的原话，逐字复制（可以只取关键的一段）")
+    s.set_defaults(fn=cmd_forget)
     s = sub.add_parser("hook", help="agent hook，从 stdin 读事件")
     s.add_argument("--agent", default="")
     s.set_defaults(fn=cmd_hook)

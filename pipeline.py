@@ -90,6 +90,7 @@ kind 只能是下面之一：
 怎么写：
 - 每条记忆只陈述一件事，脱离上下文也能看懂；日期写成绝对日期。title 是一行索引，只看 title 就要能判断什么时候需要展开它。
 - practice 的 content 分三行写：“规则：……”“依据：怎么知道它成立”“陷阱：……”（没有就省略这一行）。
+- aliases：3–6 个别名，是以后有人可能用来指代这件事、但标题和内容里没有的说法：同义说法、缩写、中英文名、口头叫法（例如“小红书”配“xhs”“RedNote”，“压缩”配“上下文满了”“compact”）。add、revise、supersede 都要给。
 - certainty：会话里有结果证明它成立（跑通了、用户确认了、亲眼看到了）为 confirmed；推测、计划、还没试过为 unconfirmed。
 - 不写密钥、密码、token。
 """
@@ -114,7 +115,7 @@ CONSOLIDATE_PROMPT = MEMORY_AGENT_MARK + """
 
 只输出 JSON：
 {"ops":[
- {"op":"add","kind":"user","scope":"global","title":"短标题","content":"...","origin":"explicit","certainty":"confirmed","evidence":[{"input":"D1","quote":"..."}]},
+ {"op":"add","kind":"user","scope":"global","title":"短标题","content":"...","aliases":["...","..."],"origin":"explicit","certainty":"confirmed","evidence":[{"input":"D1","quote":"..."}]},
  {"op":"confirm","id":"M2","evidence":[{"input":"D1","quote":"..."}]},
  {"op":"revise","id":"M3","kind":"practice","title":"...","content":"规则：...\n依据：...\n陷阱：...","origin":"inferred","certainty":"confirmed","reason":"...","evidence":[...]},
  {"op":"supersede","id":"M4","title":"...","content":"...","origin":"explicit","certainty":"unconfirmed","reason":"...","evidence":[...]},
@@ -128,7 +129,8 @@ REVIEW_PROMPT = MEMORY_AGENT_MARK + """
 """ + RECORD_GUIDE + """
 对每条记忆给出一个操作：
 - keep：仍然成立、值得记，分类和写法也没问题。
-- revise：需要修正或补充，或者 kind、certainty、title、写法不对。改了内容就必须带 evidence；只改 kind、certainty、title 可以不带。都要给 reason，说明改了什么、为什么。
+- revise：需要修正或补充，或者 kind、certainty、title、写法不对。改了内容就必须带 evidence；只改 kind、certainty、title、aliases 可以不带。都要给 reason，说明改了什么、为什么。
+- 标着“缺别名”的记忆，即使别的都没问题，也用 revise 补上 aliases（可以只给 aliases 和 reason）。
 - retire：不再成立（之后的会话表明情况变了、方案已放弃），或者按上面的标准本来就不该记（进度快照、说明文件已写过、隐私、现场一查就知道）。必须给出 reason，有相关输入时带上 evidence。
 规则：
 - 之后的会话和记忆矛盾时，以较新的为准。
@@ -143,6 +145,7 @@ REVIEW_PROMPT = MEMORY_AGENT_MARK + """
  {"op":"keep","id":"M1"},
  {"op":"revise","id":"M2","kind":"practice","certainty":"confirmed","title":"...","content":"规则：...\n依据：...","reason":"...","evidence":[{"input":"D1","quote":"..."}]},
  {"op":"revise","id":"M3","kind":"environment","certainty":"unconfirmed","reason":"..."},
+ {"op":"revise","id":"M5","aliases":["...","..."],"reason":"补别名"},
  {"op":"retire","id":"M4","reason":"..."}
 ]}
 """
@@ -572,6 +575,7 @@ def build_review_batch(c, cfg, memories):
         notes = [f"最近确认 {(m['last_confirmed_at'] or '')[:10]}", "用户明确表达" if m["origin"] == "explicit" else "推断"]
         notes += [{"confirmed": "已验证", "unconfirmed": "未验证"}[m["certainty"]]] if m["certainty"] else []
         notes += ["已过期"] if m["status"] == "stale" else []
+        notes += [f"别名：{'、'.join(mem.aliases_of(m))}" if mem.aliases_of(m) else "缺别名"]
         lines.append(f"{alias} [{m['kind']}] {m['scope']} · {m['title']}：{m['content']}（{'，'.join(notes)}）")
         for f in c.execute("SELECT * FROM recalls WHERE op='flag' AND memory_id=? AND at>=? ORDER BY at", (m["id"], m["reviewed_at"] or "")):
             lines.append(f"  agent 报告（{(f['at'] or '')[:10]} {f['agent'] or '-'}，用这条记忆时发现）：{clip(f['query'], 300)}")
@@ -615,6 +619,39 @@ def review_step(cfg, trigger) -> dict | None:
             return stats
 
         return in_batch(c, "review", trigger, work)
+    finally:
+        c.close()
+
+
+ALIAS_PROMPT = MEMORY_AGENT_MARK + """
+下面是一个 agent 的长期记忆。给每条写 3–6 个别名：以后有人可能用来指代这件事、但标题和内容里没有的说法，例如同义说法、缩写、中英文名、口头叫法（“小红书”配“xhs”“RedNote”，“压缩”配“上下文满了”“compact”）。不要改记忆本身。
+
+只输出 JSON：{"aliases":{"M1":["...","..."],"M2":["..."]}}
+"""
+
+
+def alias_step(cfg, limit=60) -> dict:
+    """Give aliases to live memories that have none; one call. Aliases change nothing a memory says."""
+    c = conn()
+    try:
+        rows = c.execute("SELECT * FROM memories WHERE status IN ('active','stale') AND COALESCE(aliases,'') IN ('','[]') ORDER BY last_confirmed_at DESC LIMIT ?",
+                         (limit,)).fetchall()
+        if not rows:
+            return {"aliases": 0}
+        aliases = {f"M{i + 1}": m for i, m in enumerate(rows)}
+        prompt = ALIAS_PROMPT + "\n" + "\n".join(f"{a} [{m['kind']}] {m['scope']} · {m['title']}：{m['content']}" for a, m in aliases.items())
+
+        def work(bid):
+            result = ask(c, bid, cfg["memory_agent_command"], prompt, cfg["memory_agent_timeout_seconds"])
+            done = 0
+            for a, names in (result.get("aliases") or {}).items():
+                m, names = aliases.get(str(a)), mem.clean_aliases(names)
+                if m and names:
+                    mem.update_memory(c, m["id"], "model", "aliases", bid, note="补别名", aliases=json.dumps(names, ensure_ascii=False))
+                    done += 1
+            return {"aliases": done, "asked": len(rows)}
+
+        return in_batch(c, "aliases", "manual", work)
     finally:
         c.close()
 
