@@ -167,7 +167,7 @@ def trace_statement(c, cfg, event) -> tuple[list[str], str]:
         why = undigested_reason(c, cfg, s, seq)
         lines.append(f"1 摘要 · 还没摘要到这一行：{why}" if requests else f"1 摘要 ✗ 还没摘要到这一行：{why}")
         if requests:
-            return memories_step(c, s, seq, said, lines, None)
+            return memories_step(c, s, seq, said, lines, handled_by(c, requests))
         return lines, f"断在摘要：{why}。"
     d = c.execute("SELECT * FROM digests WHERE session_id=? AND from_seq<=? AND to_seq>=? ORDER BY id DESC LIMIT 1",
                   (s["id"], seq, seq)).fetchone()
@@ -183,6 +183,8 @@ def trace_statement(c, cfg, event) -> tuple[list[str], str]:
     lines.append(f"1 摘要 {'✓' if mentioned else '✗'} 第 {d['from_seq']}–{d['to_seq']} 行的摘要 #{d['id']}（{day(d['created_at'])}）"
                  + (f"写到了：{clip(best, 200)}" if mentioned else f"没有写到这句话，最接近的一行：{clip(best, 200)}"))
     if not mentioned:
+        if requests:
+            return memories_step(c, s, seq, said, lines, handled_by(c, requests))
         return lines, "断在摘要：写摘要的模型没有把这句话写进去，合并环节看不到它。"
 
     # 2. consolidation
@@ -217,6 +219,10 @@ def trace_statement(c, cfg, event) -> tuple[list[str], str]:
                 conclusion = "通过了合并。"
 
     return memories_step(c, s, seq, said, lines, conclusion)
+
+
+def handled_by(c, requests) -> str:
+    return "由用户要求记住的请求处理：" + remember.describe(c, requests[-1])
 
 
 def memories_step(c, s, seq, said, lines, conclusion) -> tuple[list[str], str]:
