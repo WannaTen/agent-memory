@@ -4,7 +4,8 @@ Three ways in, all deterministic:
 - brief: injected at session start. Memories for this project and global ones, the most useful
   in full within a budget, the rest as titles, plus which other projects have memories;
 - relevant: per user message, a few more memories that match it well, not shown yet in that session;
-- search / show / flag: called by the agent itself through the `amh` command.
+- search / show / flag: called by the agent itself through the `amh` command. search covers memories
+  and the digests of past sessions; show opens either.
 
 Every call is logged in `recalls`, so the UI can show what agents were given and looked for.
 """
@@ -129,7 +130,7 @@ def brief(c, cfg, project="", cli="amh") -> tuple[str, list[str]]:
                           GROUP BY scope ORDER BY MAX(last_confirmed_at) DESC""", ("project:" + project,)).fetchall()
     if not full and not index and not others:
         return "", []
-    out = [(f"当前项目：{project}。" if project else "") + f"需要更多时用 `{cli} search 关键词` 查找，`{cli} show <编号>` 看全文和来源。"]
+    out = [(f"当前项目：{project}。" if project else "") + f"需要更多时用 `{cli} search 关键词` 查找，它也会搜以前的会话（做过什么、当时怎么解决的）；`{cli} show <编号>` 看全文和来源。"]
     for kind, label in SECTIONS:
         group = [line(m) for m in full if (m["kind"] if m["kind"] in KIND_WEIGHT else "default") == kind]
         if group:
@@ -162,14 +163,54 @@ def relevant(c, cfg, prompt, project="", session="", cli="amh") -> tuple[str, li
     return wrap("和这条消息可能相关的：\n" + "\n".join(line(m) for m in hits), cli), [m["id"] for m in hits]
 
 
-def search(c, cfg, query, project="", kind="", limit=8) -> tuple[str, list[str]]:
-    pool = [m for m in live(c, cfg) if not kind or m["kind"] == kind]
-    ranked = rank(pool, query, project)
-    # Weak matches, a single common character pair, only bury the useful ones.
-    hits = [m for s, _, m in ranked if s >= ranked[0][0] * SEARCH_CUTOFF][:max(1, min(int(limit or 8), 30))]
-    if not hits:
-        return f"没有找到和「{query}」相关的记忆。", []
-    return "\n".join(f"[{m['kind']}] " + line(m, with_scope=True)[2:] for m in hits), [m["id"] for m in hits]
+def search(c, cfg, query, project="", kind="", limit=8, layers=("memories", "sessions"), session_limit=5) -> tuple[str, list[str]]:
+    """Memories first, then what happened in past sessions (their digests); ranked separately so
+    the many digests never push out the few memories."""
+    parts, ids = [], []
+    if "memories" in layers:
+        pool = [m for m in live(c, cfg) if not kind or m["kind"] == kind]
+        ranked = rank(pool, query, project)
+        # Weak matches, a single common character pair, only bury the useful ones.
+        hits = [m for s, _, m in ranked if s >= ranked[0][0] * SEARCH_CUTOFF][:max(1, min(int(limit or 8), 30))]
+        ids = [m["id"] for m in hits]
+        parts.append("记忆\n" + ("\n".join(f"[{m['kind']}] " + line(m, with_scope=True)[2:] for m in hits) or "（没有）"))
+    if "sessions" in layers:
+        found = search_sessions(c, query, project, session_limit)
+        parts.append(f"以前的会话（`show s编号` 看整段摘要）\n" + ("\n".join(found) or "（没有）"))
+    if all(p.endswith("（没有）") for p in parts):
+        return f"没有找到和「{query}」相关的记忆或会话。", []
+    return "\n\n".join(parts), ids
+
+
+def search_sessions(c, query, project="", limit=5, lines_each=3) -> list[str]:
+    """Session digests that match, best first, each with only its matching lines.
+    Digests are kept after weekly and monthly rollups, so they cover every session."""
+    qs = terms(query)
+    if not qs:
+        return []
+    rows = c.execute("""SELECT d.*, s.source, s.title AS session_title FROM digests d LEFT JOIN sessions s ON s.id=d.session_id""").fetchall()
+    docs = [(d, [x for x in (d["body"] or "").splitlines() if x.strip()], f"{d['session_title'] or ''} {d['project'] or ''}".lower()) for d in rows]
+    df = {t: sum(1 for d, lines, head in docs if t in head or any(t in x.lower() for x in lines)) for t in qs}
+    weight = {t: math.log(1 + len(docs) / df[t]) for t in qs if df[t]}
+    scored = []
+    for d, lines, head in docs:
+        line_scores = sorted(((sum(w for t, w in weight.items() if t in x.lower()), i) for i, x in enumerate(lines)), reverse=True)
+        matched = {t for t in weight if t in head or any(t in x.lower() for x in lines)}
+        total = sum(weight[t] for t in matched) * (PROJECT_BOOST if project and d["project"] == project else 1.0)
+        if len(matched) >= min(2, len(weight)) and line_scores and line_scores[0][0] > 0:
+            scored.append((total, d, lines, [i for sc, i in line_scores[:lines_each] if sc > 0]))
+    if not scored:
+        return []
+    scored.sort(key=lambda x: x[1]["ts_end"] or "", reverse=True)  # among equals, the newer first
+    scored.sort(key=lambda x: -x[0])
+    best = scored[0][0]
+    out = []
+    for total, d, lines, picked in scored[:max(1, min(int(limit or 5), 20))]:
+        if total < best * SEARCH_CUTOFF:
+            break
+        head = f"{(d['ts_end'] or d['created_at'] or '')[:10]} {d['source'] or '-'} · {d['project'] or '-'} · 「{clip(d['session_title'] or '', 40)}」 ‹s{d['id']}›"
+        out.append(head + "".join(f"\n  {clip(lines[i].strip(), 200)}" for i in sorted(picked)))
+    return out
 
 
 def find(c, ref):
@@ -182,9 +223,29 @@ def find(c, ref):
     return rows[0]
 
 
+def show_digest(c, ref) -> str:
+    d = c.execute("""SELECT d.*, s.source, s.title AS session_title, s.cwd FROM digests d LEFT JOIN sessions s ON s.id=d.session_id
+                     WHERE d.id=?""", (int(ref[1:]),)).fetchone()
+    if not d:
+        raise KeyError(f"没有会话摘要 {ref}")
+    made = c.execute("""SELECT DISTINCT m.id, m.title, m.status FROM evidence e JOIN memories m ON m.id=e.memory_id
+                        WHERE e.ref=? AND e.from_seq<=? AND e.to_seq>=?""", (d["session_id"], d["to_seq"], d["from_seq"])).fetchall()
+    out = [f"‹s{d['id']}› 会话摘要 · {d['source'] or '-'} · 项目 {d['project'] or '-'} · {(d['ts_start'] or '')[:16]} – {(d['ts_end'] or '')[:16]}",
+           f"会话「{clip(d['session_title'] or '', 80)}」 · 启动目录 {d['cwd'] or '-'} · 第 {d['from_seq']}–{d['to_seq']} 行 · {d['session_id']}",
+           d["body"] or ""]
+    if made:
+        out.append("由它整理出的记忆：" + "、".join(f"‹{short(m['id'])}›{m['title']}" + ("" if m["status"] in mem.LIVE else f"（{m['status']}）")
+                                                  for m in made))
+    return "\n".join(out)
+
+
 def show(c, cfg, refs) -> tuple[str, list[str]]:
     blocks, ids = [], []
     for ref in refs:
+        ref = str(ref or "").strip().lower()
+        if re.fullmatch(r"s\d+", ref):  # a session digest; memory ids are hex and never start with s
+            blocks.append(show_digest(c, ref))
+            continue
         m = find(c, ref)
         n = mem.source_count(c, m["id"])
         meta = [m["kind"], m["scope"], m["status"], {"confirmed": "已验证", "unconfirmed": "未验证"}.get(m["certainty"], ""),
@@ -225,7 +286,8 @@ def call(c, cfg, req: dict) -> dict:
     elif op == "prompt":
         text, ids = relevant(c, cfg, query, project, str(req.get("session") or ""), cli)
     elif op == "search":
-        text, ids = search(c, cfg, query, project, str(req.get("kind") or ""), req.get("limit") or 8)
+        layers = [x for x in (req.get("layers") or ["memories", "sessions"]) if x in ("memories", "sessions")] or ["memories", "sessions"]
+        text, ids = search(c, cfg, query, project, str(req.get("kind") or ""), req.get("limit") or 8, layers)
     elif op == "show":
         text, ids = show(c, cfg, req.get("ids") or [])
     else:

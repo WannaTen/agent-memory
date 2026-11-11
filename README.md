@@ -89,7 +89,7 @@ python3 ~/.agents/skills/agent-memory/scripts/amh.py install --url http://127.0.
 |---|---|---|
 | 会话开始、`/clear`、压缩之后 | `SessionStart` hook，自动 | 简报：关于你、环境、当前项目、做法的重要条目全文，其余只列标题，再列出别的项目有多少条 |
 | 每条用户消息 | `UserPromptSubmit` hook，自动 | 和这条消息明显相关、这个会话里还没给过的记忆，最多 3 条，没有就什么都不加 |
-| agent 觉得需要时 | skill + `amh search / show / brief / flag` | 查找、看全文和来源、看别的项目、报告和现场不符的记忆 |
+| agent 觉得需要时 | skill + `amh search / show / brief / flag` | 查找记忆和以前的会话、看全文和来源、看别的项目、报告和现场不符的记忆 |
 
 - hub 没开或出错时 hook 什么都不输出，不影响 agent。hub 自己调用模型时设置 `AMH_RECALL=off`，不会把记忆注入到整理记忆的模型里。
 - Codex 只运行信任过的 hook：装完在 Codex 里打开一次 `/hooks` 信任它们。

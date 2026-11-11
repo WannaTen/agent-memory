@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """amh: agents' way into Agent Memory Hub. Standard library only, talks to the running hub over HTTP.
 
-  amh search 关键词… [--project P] [--kind K]   find memories
-  amh show 编号…                               full text, confidence and sources
+  amh search 关键词… [--project P] [--kind K]   memories, then past sessions (--memories / --sessions for one)
+  amh show 编号…                               a memory with its sources, or a session digest (s123)
   amh brief [--project P | --cwd DIR]          what a session in that project starts with
   amh flag 编号 哪里不对                        report a memory that does not match what you see
   amh trace 原话或编号                          why something was or was not remembered: session → digest → batch → memory
@@ -119,8 +119,9 @@ def recall(args, op, **fields) -> dict:
 # ---- commands agents run -------------------------------------------------------------
 
 def cmd_search(args):
+    layers = ["memories"] if args.memories else ["sessions"] if args.sessions else ["memories", "sessions"]
     print(recall(args, "search", query=" ".join(args.query), project=args.project or "", cwd=os.getcwd(), kind=args.kind or "",
-                 limit=args.n)["text"])
+                 limit=args.n, layers=layers)["text"])
 
 
 def cmd_show(args):
@@ -349,13 +350,16 @@ def main(argv=None):
     common.add_argument("--url", dest="sub_url", help=argparse.SUPPRESS)
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser = lambda *a, _add=sub.add_parser, **k: _add(*a, parents=[common], **k)
-    s = sub.add_parser("search", help="查找记忆")
+    s = sub.add_parser("search", help="查找记忆和以前的会话")
     s.add_argument("query", nargs="+")
     s.add_argument("--project")
-    s.add_argument("--kind")
-    s.add_argument("-n", type=int, default=8)
+    s.add_argument("--kind", help="只对记忆生效")
+    s.add_argument("-n", type=int, default=8, help="记忆最多几条")
+    only = s.add_mutually_exclusive_group()
+    only.add_argument("--memories", action="store_true", help="只搜记忆")
+    only.add_argument("--sessions", action="store_true", help="只搜以前的会话")
     s.set_defaults(fn=cmd_search)
-    s = sub.add_parser("show", help="看记忆全文和来源")
+    s = sub.add_parser("show", help="看记忆全文和来源，或 s 开头编号的会话摘要")
     s.add_argument("ids", nargs="+")
     s.set_defaults(fn=cmd_show)
     s = sub.add_parser("brief", help="会话开始时注入的简报")

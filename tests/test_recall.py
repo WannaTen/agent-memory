@@ -87,6 +87,31 @@ class RecallTest(unittest.TestCase):
         # Other projects' memories are only found by searching.
         self.assertEqual(self.call(op="prompt", project="paseo", session="s3", query="AIHOT 高峰费用为什么异常")["ids"], [])
 
+    def test_search_covers_past_sessions(self):
+        rows = [("claude:s1", "AIHOT", "排查高峰费用", "目标：查 AIHOT 高峰费用\n问题：宿主时钟快了 72 秒，请求提前放行\n结果：校时后加了五分钟余量"),
+                ("claude:s2", "paseo", "压缩", "目标：调 paseo 压缩阈值\n结果：改成按 agent 类型配置"),
+                ("claude:s3", "AIHOT", "部署", "目标：部署 AIHOT 到宿主")]
+        for sid, project, title, body in rows:
+            self.c.execute("INSERT INTO sessions(id, source, project, cwd, title) VALUES(?,?,?,?,?)", (sid, "claude", project, "/w/" + project, title))
+            self.c.execute("INSERT INTO digests(session_id, project, from_seq, to_seq, ts_end, body, created_at) VALUES(?,?,0,9,'2026-10-29T00:00:00Z',?,'')",
+                           (sid, project, body))
+        text = self.call(op="search", query="高峰 费用 时钟")["text"]
+        memories, sessions = text.split("\n\n以前的会话")
+        self.assertIn(self.other[:8], memories)
+        self.assertIn("‹s1›", sessions)
+        self.assertIn("宿主时钟快了 72 秒", sessions)
+        self.assertNotIn("‹s2›", sessions)
+        self.assertNotIn("‹s3›", sessions)  # only "AIHOT" matches: one word of several is not enough
+        only = self.call(op="search", query="高峰 费用 时钟", layers=["sessions"])
+        self.assertEqual(only["ids"], [])
+        self.assertNotIn("记忆\n", only["text"])
+        self.assertNotIn("以前的会话", self.call(op="search", query="高峰 费用", layers=["memories"])["text"])
+        shown = self.call(op="show", ids=["s1"])["text"]
+        self.assertIn("‹s1› 会话摘要 · claude · 项目 AIHOT", shown)
+        self.assertIn("校时后加了五分钟余量", shown)
+        with self.assertRaises(KeyError):
+            self.call(op="show", ids=["s99"])
+
     def test_search_show_and_flag(self):
         out = self.call(op="search", query="高峰 费用", project="paseo")
         self.assertEqual(out["ids"], [self.other])

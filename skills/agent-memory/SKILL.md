@@ -10,8 +10,9 @@ Agent Memory Hub 从这台机器上所有 agent 的会话里整理长期记忆�
 ## 命令
 
 ```bash
-amh search 关键词…            # 可加 --project 名字、--kind user|environment|works|history|practice|agent
-amh show 编号…                # 全文、可信度和来源；编号是 ‹› 里的 8 位
+amh search 关键词…            # 先列记忆，再列以前的会话里相关的几行；--memories / --sessions 只搜一层
+                              # 可加 --project 名字、--kind user|environment|works|history|practice|agent（只筛记忆）
+amh show 编号…                # 记忆：全文、可信度和来源，编号是 ‹› 里的 8 位；会话：s 开头的编号，看整段摘要
 amh brief --project 名字      # 另一个项目的简报
 amh flag 编号 哪里不对         # 记忆和现场不符时报告
 amh trace 原话或编号           # 为什么记住了 / 没记住：会话 → 摘要 → 合并批次 → 记忆
@@ -25,7 +26,9 @@ amh trace 原话或编号           # 为什么记住了 / 没记住：会话 �
 - 任务涉及别的项目：`brief --project` 或 `search`。
 - 动环境、部署、服务、账号、网络之前：`search` 相关的词。
 - 失败原因不明，可能是踩过的坑：`search` 报错里的关键词。
-- 用户提到以前的事：`search`。
+- 用户提到以前的事，或者想知道以前做过什么、当时怎么解决的：`search`，看“以前的会话”那一段，需要细节再 `show s编号`。
+
+记忆是提炼过的结论，少而准；以前的会话是当时的经过，全但杂，用之前看日期，可能已经过时。
 
 关键词用具体的名词，比如项目名、工具名、报错里的词，中英文都可以。查不到就换个说法再查一次，还没有就说明没记过。
 
