@@ -164,6 +164,10 @@ def claude_record(obj, state, trim, mapping):
     meta = {"cwd": obj["cwd"]} if obj.get("cwd") else {}
     if obj.get("type") == "summary" and obj.get("summary"):
         meta["title"] = obj["summary"]
+    # A message the user sent while the agent was still working is stored as a queued command.
+    att = obj.get("attachment") if obj.get("type") == "attachment" else None
+    if isinstance(att, dict) and att.get("type") == "queued_command" and att.get("commandMode") == "prompt" and not obj.get("isSidechain"):
+        return meta, content_events("user", att.get("prompt"), trim)
     # Sidechain lines are subagent transcripts, i.e. tool internals.
     if obj.get("type") not in ("user", "assistant") or obj.get("isSidechain") or obj.get("isMeta"):
         return meta, []

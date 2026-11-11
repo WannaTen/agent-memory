@@ -68,6 +68,10 @@ class TrimTest(unittest.TestCase):
             claude("user", "<command-name>/compact</command-name>"),
             claude("assistant", [{"type": "text", "text": "subagent work"}], isSidechain=True),
             {"type": "api-request", "timestamp": "2026-10-30T01:00:00Z"},
+            {"type": "attachment", "timestamp": "2026-10-30T01:00:01Z",  # typed while the agent was working
+             "attachment": {"type": "queued_command", "commandMode": "prompt", "prompt": [{"type": "text", "text": "顺便把文档也改了"}]}},
+            {"type": "attachment", "attachment": {"type": "queued_command", "commandMode": "task-notification", "prompt": "<task-notification>done"}},
+            {"type": "attachment", "attachment": {"type": "date", "date": "2026-10-30"}},
         ]
         out = []
         for r in records:
@@ -77,6 +81,7 @@ class TrimTest(unittest.TestCase):
             ("message", "assistant", "好的"),
             ("tool_call", "assistant", "Bash: npm test · run tests"),
             ("tool_error", "tool", "npm: not found"),
+            ("message", "user", "顺便把文档也改了"),
         ])
 
     def test_codex_records(self):
