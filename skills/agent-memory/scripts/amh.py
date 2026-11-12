@@ -51,13 +51,14 @@ def targets() -> dict:
     """Where each agent keeps its hooks and personal skills."""
     claude, codex, factory = env_dir("CLAUDE_CONFIG_DIR", "~/.claude"), env_dir("CODEX_HOME", "~/.codex"), Path("~/.factory").expanduser()
     # Droid reads the "hooks" key of settings.json only when hooks.json does not exist.
+    # A standalone hooks.json is keyed directly by event name, with no "hooks" wrapper.
     droid_hooks = factory / "hooks.json"
     if not droid_hooks.exists() and "hooks" in read_json(factory / "settings.json"):
         droid_hooks = factory / "settings.json"
     return {
         "claude": {"home": claude, "hooks": claude / "settings.json", "skills": claude / "skills"},
         "codex": {"home": codex, "hooks": codex / "hooks.json", "skills": codex / "skills"},
-        "droid": {"home": factory, "hooks": droid_hooks, "skills": factory / "skills"},
+        "droid": {"home": factory, "hooks": droid_hooks, "skills": factory / "skills", "flat": droid_hooks.name == "hooks.json"},
     }
 
 
@@ -208,10 +209,20 @@ def is_ours(entry) -> bool:
                                            for h in entry.get("hooks") or [] if isinstance(h, dict))
 
 
-def set_hooks(path: Path, agent: str, install: bool) -> bool:
-    data = read_json(path)
-    hooks = data.get("hooks") if isinstance(data.get("hooks"), dict) else {}
-    changed = False
+def load_hooks(t) -> tuple[dict, dict, bool]:
+    """The file's data, its event map, and whether an old wrapped layout was unwrapped."""
+    data = read_json(t["hooks"])
+    if not t.get("flat"):
+        return data, data.get("hooks") if isinstance(data.get("hooks"), dict) else {}, False
+    # Older amh wrapped Droid's hooks.json in "hooks", which Droid rejects as an unknown event.
+    legacy = data.pop("hooks", None)
+    for event, entries in (legacy if isinstance(legacy, dict) else {}).items():
+        data[event] = (data.get(event) or []) + (entries or [])
+    return data, data, legacy is not None
+
+
+def set_hooks(t, agent: str, install: bool) -> bool:
+    data, hooks, changed = load_hooks(t)
     for event in EVENTS:
         entries = [e for e in hooks.get(event) or [] if not is_ours(e)]
         if install:
@@ -223,8 +234,9 @@ def set_hooks(path: Path, agent: str, install: bool) -> bool:
         else:
             hooks.pop(event, None)
     if changed:
-        data["hooks"] = hooks
-        write_json(path, data)
+        if not t.get("flat"):
+            data["hooks"] = hooks
+        write_json(t["hooks"], data)
     return changed
 
 
@@ -259,7 +271,7 @@ def cmd_install(args):
     print(f"hub：{url}\n命令：{cli}（{WRAPPER}）")
     missing = []
     for name, t in chosen(args.agents).items():
-        set_hooks(t["hooks"], name, True)
+        set_hooks(t, name, True)
         print(f"{name}：hooks → {t['hooks']}，skill → {install_skill(name, t, missing)}")
         if name == "codex":
             print("  Codex 只运行信任过的 hook：在 codex 里运行 /hooks，信任这两个 hook。")
@@ -323,7 +335,7 @@ def cmd_skill(args):
 
 def cmd_uninstall(args):
     for name, t in chosen(args.agents).items():
-        removed = set_hooks(t["hooks"], name, False)
+        removed = set_hooks(t, name, False)
         removed = remove_skill(own_skill(t)) or removed
         print(f"{name}：{'已移除' if removed else '没有安装'}")
         if (own_skill(t) / "SKILL.md").exists() and not is_amh_copy(own_skill(t)):
@@ -341,7 +353,7 @@ def cmd_status(args):
     except HubError as e:
         print(f"hub：{e}")
     for name, t in targets().items():
-        hooks = read_json(t["hooks"]).get("hooks") or {}
+        hooks = load_hooks(t)[1]
         events = [e for e in EVENTS if any(is_ours(x) for x in hooks.get(e) or [])]
         skill = own_skill(t) if (own_skill(t) / "SKILL.md").exists() else shared_skill(name)
         print(f"{name}：hooks {'、'.join(events) or '无'}；skill {skill or '无'}")

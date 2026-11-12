@@ -261,6 +261,23 @@ class ClientTest(unittest.TestCase):
         self.assertFalse((claude / "skills/agent-memory").exists())
         self.assertFalse(wrapper.exists())
 
+    def test_droid_hooks_json_is_keyed_by_event_and_old_wrapped_layout_is_unwrapped(self):
+        factory = self.home / ".factory"
+        factory.mkdir()
+        theirs = {"matcher": "Execute", "hooks": [{"type": "command", "command": "their-check"}]}
+        old_ours = {"matcher": "", "hooks": [{"type": "command", "command": "python3 /x/amh.py hook --agent droid"}]}
+        (factory / "hooks.json").write_text(json.dumps({"PreToolUse": [theirs], "hooks": {"SessionStart": [old_ours]}}))
+        for _ in range(2):
+            self.assertEqual(self.amh("install", "--url", self.url, "droid").returncode, 0)
+        hooks = json.loads((factory / "hooks.json").read_text())
+        self.assertEqual(sorted(hooks), ["PreToolUse", "SessionStart", "UserPromptSubmit"])
+        self.assertEqual(hooks["PreToolUse"], [theirs])
+        self.assertEqual([len(hooks[e]) for e in ("SessionStart", "UserPromptSubmit")], [1, 1])
+        self.assertIn("hook --agent droid", hooks["SessionStart"][0]["hooks"][0]["command"])
+        self.assertIn("droid：hooks SessionStart、UserPromptSubmit", self.amh("status").stdout)
+        self.assertEqual(self.amh("uninstall", "droid").returncode, 0)
+        self.assertEqual(json.loads((factory / "hooks.json").read_text()), {"PreToolUse": [theirs]})
+
     def test_install_shares_a_skill_in_agents_skills_and_survives_read_only_folders(self):
         for d in (".claude", ".codex", ".factory"):
             (self.home / d).mkdir()
