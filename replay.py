@@ -70,10 +70,14 @@ def remove_case(c, cid) -> str:
 
 
 def related(op, alias, statement) -> bool:
-    """The op cites this case's digest with words from the user's statement."""
-    return any(e.get("input") == alias and (diagnose.overlap(statement, str(e.get("quote") or "")) >= 0.3
-                                             or diagnose.same_words(statement[:30], str(e.get("quote") or "")))
-               for e in op.get("evidence") or [] if isinstance(e, dict))
+    """The op cites this case's digest, and its quote or the memory it writes is about the statement:
+    the model may cite another line of the digest that says the same thing."""
+    cited = [str(e.get("quote") or "") for e in op.get("evidence") or [] if isinstance(e, dict) and e.get("input") == alias]
+    if not cited:
+        return False
+    written = f"{op.get('title') or ''} {op.get('content') or ''}"
+    return (any(diagnose.overlap(statement, q) >= 0.3 or diagnose.same_words(statement[:30], q) for q in cited)
+            or diagnose.overlap(statement, written) >= 0.4)
 
 
 def judge(case, ops) -> tuple[bool, str]:
