@@ -1,6 +1,7 @@
 import json
 import os
 import shutil
+import shlex
 import sys
 import tempfile
 import textwrap
@@ -800,6 +801,28 @@ class HelpersTest(unittest.TestCase):
         self.assertEqual(agent.parse_agent_output("结果 " + json.dumps(inner) + " 完"), inner)
         with self.assertRaises(RuntimeError):
             agent.parse_agent_output(json.dumps({"type": "result", "is_error": True, "result": "rate limited"}))
+
+    def test_run_agent_decodes_stdout_separately_from_truncated_diagnostics(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(agent, "AGENT_WORKDIR", Path(tmp)):
+            script = Path(tmp) / "fake_agent.py"
+            script.write_text("import sys\n"
+                              "assert sys.stdin.buffer.read().decode('utf-8') == '中文提示'\n"
+                              "sys.stderr.buffer.write(b'x' * 65665 + '中'.encode('utf-8')[:2])\n"
+                              "sys.stdout.buffer.write('{\"digest\":\"中文摘要\"}'.encode('utf-8'))\n")
+            command = shlex.join([sys.executable, str(script)])
+            self.assertEqual(agent.run_agent(command, "中文提示", 10), {"digest": "中文摘要"})
+            with script.open("a") as f:
+                f.write("sys.exit(7)\n")
+            with self.assertRaisesRegex(RuntimeError, "code agent exit 7") as error:
+                agent.run_agent(command, "中文提示", 10)
+            self.assertIn("\ufffd", str(error.exception))
+
+    def test_run_agent_rejects_corrupt_stdout_without_replacing_memory_content(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(agent, "AGENT_WORKDIR", Path(tmp)):
+            script = Path(tmp) / "fake_agent.py"
+            script.write_text("import sys\nsys.stdout.buffer.write(b'{\"digest\":\"\\xff\"}')\n")
+            with self.assertRaisesRegex(RuntimeError, "stdout.*UTF-8"):
+                agent.run_agent(shlex.join([sys.executable, str(script)]), "", 10)
 
     def test_tool_runs_collapse_in_context(self):
         rows = [{"seq": i, "ts": "", "role": "assistant", "kind": "tool_call", "body": f"Bash: step {i}"} for i in range(3)]

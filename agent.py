@@ -43,8 +43,16 @@ def run_agent(command: str, prompt: str, timeout: int) -> dict:
         raise ValueError("请先在 Settings 配置 code agent command")
     AGENT_WORKDIR.mkdir(parents=True, exist_ok=True)
     # AMH_RECALL=off: the agents' memory hooks (amh.py) inject nothing into the memory pipeline's own calls.
-    proc = subprocess.run(shlex.split(command), input=prompt, text=True, capture_output=True, timeout=timeout, cwd=AGENT_WORKDIR,
+    # Agent diagnostics can end mid-character (for example when a CLI truncates its
+    # prompt echo). Decode stderr separately so it cannot hide the actual exit error
+    # or discard an otherwise valid JSON answer on stdout.
+    proc = subprocess.run(shlex.split(command), input=prompt.encode("utf-8"), capture_output=True, timeout=timeout, cwd=AGENT_WORKDIR,
                           env={**os.environ, "AMH_RECALL": "off"})
     if proc.returncode:
-        raise RuntimeError((proc.stderr or proc.stdout).strip()[-2000:] or f"exit {proc.returncode}")
-    return parse_agent_output(proc.stdout)
+        detail = (proc.stderr or proc.stdout).decode("utf-8", errors="replace").strip()[-2000:]
+        raise RuntimeError(f"code agent exit {proc.returncode}: {detail}" if detail else f"code agent exit {proc.returncode}")
+    try:
+        out = proc.stdout.decode("utf-8")
+    except UnicodeDecodeError as e:
+        raise RuntimeError(f"code agent 的 stdout 不是完整的 UTF-8，未接受输出：{e}") from e
+    return parse_agent_output(out)
