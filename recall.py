@@ -15,6 +15,7 @@ import math
 import re
 
 import memory as mem
+import paseo_sessions
 from adapters import clip, now_iso
 from store import in_agent_workdir, project_name
 
@@ -206,11 +207,13 @@ def search_sessions(c, query, project="", limit=5, lines_each=3) -> list[str]:
     scored.sort(key=lambda x: -x[0])
     best = scored[0][0]
     out = []
+    agents = paseo_sessions.agent_index()
     for total, d, lines, picked in scored[:max(1, min(int(limit or 5), 20))]:
         if total < best * SEARCH_CUTOFF:
             break
         head = f"{(d['ts_end'] or d['created_at'] or '')[:10]} {d['source'] or '-'} · {d['project'] or '-'} · 「{clip(d['session_title'] or '', 40)}」 ‹s{d['id']}›"
-        out.append(head + "".join(f"\n  {clip(lines[i].strip(), 200)}" for i in sorted(picked)))
+        links = "".join("\n  " + line for line in paseo_sessions.agent_lines(agents, d["source"], d["session_id"]))
+        out.append(head + links + "".join(f"\n  {clip(lines[i].strip(), 200)}" for i in sorted(picked)))
     return out
 
 
@@ -233,6 +236,7 @@ def show_digest(c, ref) -> str:
                         WHERE e.ref=? AND e.from_seq<=? AND e.to_seq>=?""", (d["session_id"], d["to_seq"], d["from_seq"])).fetchall()
     out = [f"‹s{d['id']}› 会话摘要 · {d['source'] or '-'} · 项目 {d['project'] or '-'} · {(d['ts_start'] or '')[:16]} – {(d['ts_end'] or '')[:16]}",
            f"会话「{clip(d['session_title'] or '', 80)}」 · 启动目录 {d['cwd'] or '-'} · 第 {d['from_seq']}–{d['to_seq']} 行 · {d['session_id']}",
+           *paseo_sessions.agent_lines(paseo_sessions.agent_index(), d["source"], d["session_id"]),
            d["body"] or ""]
     if made:
         out.append("由它整理出的记忆：" + "、".join(f"‹{short(m['id'])}›{m['title']}" + ("" if m["status"] in mem.LIVE else f"（{m['status']}）")

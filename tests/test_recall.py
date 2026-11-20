@@ -8,6 +8,7 @@ import threading
 import unittest
 from http.server import ThreadingHTTPServer
 from pathlib import Path
+from unittest.mock import patch
 
 os.environ.setdefault("AMH_DATA", tempfile.mkdtemp(prefix="amh-test-") + "/data")
 ROOT = Path(__file__).resolve().parents[1]
@@ -16,6 +17,7 @@ sys.path.insert(0, str(ROOT))
 import adapters  # noqa: E402
 import app  # noqa: E402
 import memory as mem  # noqa: E402
+import paseo_sessions  # noqa: E402
 import pipeline  # noqa: E402
 import recall  # noqa: E402
 import store  # noqa: E402
@@ -133,6 +135,32 @@ class RecallTest(unittest.TestCase):
         detail = mem.memory_detail(self.c, self.cfg, self.compact)
         self.assertEqual((detail["flags"], len(detail["reports"])), (1, 1))
         self.assertGreaterEqual(detail["recalled"], 2)
+
+    def test_sessions_link_to_paseo_at_display_time(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(paseo_sessions.Path, "home", return_value=Path(tmp)):
+            directory = Path(tmp) / ".paseo/agents/workspace"
+            directory.mkdir(parents=True)
+            sid = "droid:-workspace-example/native-session"
+            self.c.execute("INSERT INTO sessions(id, source, title) VALUES(?, 'droid', '会话标题')", (sid,))
+            digest = self.c.execute("INSERT INTO digests(session_id, body) VALUES(?, '测试 Paseo 映射')", (sid,)).lastrowid
+            ref = f"s{digest}"
+            path = directory / "agent.json"
+            data = {"id": "paseo-id", "title": "Paseo 标题", "lastStatus": "idle",
+                    "persistence": {"provider": "factory-droid", "sessionId": "native-session"}}
+            path.write_text(json.dumps(data))
+            for text in (self.call(op="search", query="Paseo", layers=["sessions"])["text"],
+                         self.call(op="show", ids=[ref])["text"]):
+                self.assertIn("Paseo agent paseo-id · 「Paseo 标题」 · 状态 idle", text)
+            data.update(title="新标题", lastStatus="closed", archivedAt="2026-11-20")
+            path.write_text(json.dumps(data))
+            shown = self.call(op="show", ids=[ref])["text"]
+            self.assertIn("「新标题」 · 状态 closed · 已归档", shown)
+            self.assertNotIn("Paseo 标题", shown)
+            path.unlink()
+            for text in (self.call(op="search", query="Paseo", layers=["sessions"])["text"],
+                         self.call(op="show", ids=[ref])["text"]):
+                self.assertNotIn("Paseo agent", text)
+                self.assertIn("测试 Paseo 映射", text)
 
     def test_flag_makes_a_memory_due_for_review_with_the_report(self):
         now = store.now_iso()

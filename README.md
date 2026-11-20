@@ -24,6 +24,8 @@ AMH_ALLOWED_HOSTS=mac-mini.local,.ts.net HOST=0.0.0.0 python3 app.py
 
 测试：`python3 -m unittest discover -s tests`
 
+`amh search` 的会话条目和 `amh show s编号` 会在展示时只读查询 `~/.paseo/agents/*/*.json`，按 provider 和原生 sessionId 匹配 Paseo agent，显示其 ID、标题、最后保存的状态及归档标记。同一会话对应多个 agent 时全部列出。映射不入库、不跨请求缓存；agent 删除后下次查询即不再显示。没有对应文件、无权读取或 JSON 损坏时跳过，不影响会话摘要，也不读取 Paseo 凭据或连接 daemon。
+
 ## Code agent
 
 在 Settings 中填写本地 code agent 命令，推荐：
