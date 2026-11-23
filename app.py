@@ -17,6 +17,7 @@ import diagnose
 import forget
 import pipeline
 import recall
+import recent_work
 import remember
 from store import ROOT, config, conn, instruction_docs, scan, update_config
 
@@ -153,6 +154,8 @@ class Handler(BaseHTTPRequestHandler):
         url = urlsplit(self.path)
         q = {k: v[0] for k, v in parse_qs(url.query).items()}
         routes = {
+            "/api/recent-work": lambda: with_conn(lambda c: recent_work.list_work(
+                c, q.get("days", "7"), q.get("project", ""), q.get("q", ""), q.get("limit", "20"))),
             "/api/status": lambda: with_conn(status),
             "/api/sessions": lambda: with_conn(lambda c: sessions(c, q.get("q", "").strip(), min(500, int(q.get("limit") or 100)))),
             "/api/session": lambda: with_conn(lambda c: session_detail(c, q.get("id", ""))),

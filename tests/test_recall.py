@@ -6,6 +6,7 @@ import sys
 import tempfile
 import threading
 import unittest
+import urllib.request
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
@@ -255,6 +256,34 @@ class ClientTest(unittest.TestCase):
         self.assertEqual(out.returncode, 1)
         self.assertIn("不是记忆编号", out.stderr)
         self.assertIn("连不上", self.amh("--url", "http://127.0.0.1:9", "search", "x").stderr)
+
+    def test_recent_work_http_returns_structured_json_and_validates_parameters(self):
+        c = store.conn()
+        sid = "claude:recent-work-http"
+        c.execute("INSERT INTO sessions(id, source, title, cwd) VALUES(?, 'claude', 'HTTP工具', '/w/http')", (sid,))
+        c.execute("INSERT INTO digests(session_id, project, ts_end, body) VALUES(?, 'recent-http', ?, ?)",
+                  (sid, store.now_iso(), "目标：做接口\n结果：可调用\n遗留：上线"))
+        c.commit()
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        try:
+            with opener.open(self.url + "/api/recent-work?days=7&project=recent-http&q=HTTP&limit=1") as response:
+                self.assertEqual(response.headers.get_content_type(), "application/json")
+                out = json.load(response)
+            self.assertEqual(len(out["items"]), 1)
+            self.assertEqual(out["items"][0]["results"], "可调用")
+            self.assertEqual(out["items"][0]["cwd"], "/w/http")
+            self.assertFalse(out["has_more"])
+            for path in ("?days=0", "?limit=bad", "?days=3651", "?limit=101"):
+                with self.assertRaises(urllib.error.HTTPError) as error:
+                    opener.open(self.url + "/api/recent-work" + path)
+                self.assertEqual(error.exception.code, 400)
+            with opener.open(self.url + "/api/recent-work") as response:
+                self.assertEqual(json.load(response)["days"], 7)
+        finally:
+            c.execute("DELETE FROM digests WHERE session_id=?", (sid,))
+            c.execute("DELETE FROM sessions WHERE id=?", (sid,))
+            c.commit()
+            c.close()
 
     def test_install_keeps_other_hooks_is_idempotent_and_uninstalls_cleanly(self):
         claude = self.home / ".claude"

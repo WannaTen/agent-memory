@@ -20,7 +20,7 @@ def session_key(source: str, session_id: str) -> tuple[str, str]:
     return provider, native
 
 
-def agent_index(root: Path | None = None) -> dict[tuple[str, str], list[str]]:
+def agent_records(root: Path | None = None) -> dict[tuple[str, str], list[dict]]:
     """Only inspect agents/*/*.json. Never traverse Paseo credentials or write files.
 
     No persistent cache: titles, archives and removals must reflect the next request.
@@ -47,21 +47,34 @@ def agent_index(root: Path | None = None) -> dict[tuple[str, str], list[str]]:
         provider, sid, aid = persistence.get("provider"), persistence.get("sessionId"), data.get("id")
         if not all(isinstance(x, str) and x.strip() for x in (provider, sid, aid)):
             continue
-        parts = ["Paseo agent " + " ".join(aid.split())]
         title = data.get("title")
         status = data.get("lastStatus") or data.get("status")
-        if isinstance(title, str) and title.strip():
-            parts.append("「" + clip(" ".join(title.split()), 80) + "」")
-        if isinstance(status, str) and status.strip():
-            parts.append("状态 " + clip(" ".join(status.split()), 40))
-        if data.get("archivedAt") or data.get("archived"):
-            parts.append("已归档")
-        line = " · ".join(parts)
+        record = {"id": " ".join(aid.split()),
+                  "title": " ".join(title.split()) if isinstance(title, str) else "",
+                  "status": " ".join(status.split()) if isinstance(status, str) else "",
+                  "archived": bool(data.get("archivedAt") or data.get("archived"))}
         # Paseo's Factory provider and the hub's built-in source use different names.
         provider = {"factory-droid": "droid"}.get(provider, provider)
         matches = out.setdefault((provider, sid), [])
-        if line not in matches:
-            matches.append(line)
+        if record not in matches:
+            matches.append(record)
+    return out
+
+
+def agent_index(root: Path | None = None) -> dict[tuple[str, str], list[str]]:
+    out = {}
+    for key, records in agent_records(root).items():
+        lines = []
+        for record in records:
+            parts = ["Paseo agent " + record["id"]]
+            if record["title"]:
+                parts.append("「" + clip(record["title"], 80) + "」")
+            if record["status"]:
+                parts.append("状态 " + clip(record["status"], 40))
+            if record["archived"]:
+                parts.append("已归档")
+            lines.append(" · ".join(parts))
+        out[key] = lines
     return out
 
 

@@ -26,6 +26,26 @@ AMH_ALLOWED_HOSTS=mac-mini.local,.ts.net HOST=0.0.0.0 python3 app.py
 
 `amh search` 的会话条目和 `amh show s编号` 会在展示时只读查询 `~/.paseo/agents/*/*.json`，按 provider 和原生 sessionId 匹配 Paseo agent，显示其 ID、标题、最后保存的状态及归档标记。同一会话对应多个 agent 时全部列出。映射不入库、不跨请求缓存；agent 删除后下次查询即不再显示。没有对应文件、无权读取或 JSON 损坏时跳过，不影响会话摘要，也不读取 Paseo 凭据或连接 daemon。
 
+## 最近工作接口
+
+`GET /api/recent-work?days=7&project=always-on&q=关键词&limit=20` 返回 JSON，供常驻插件等程序读取。示例（省略项目和关键词时查询全部项目）：
+
+```bash
+curl --noproxy '*' --get 'http://127.0.0.1:4000/api/recent-work' \
+  --data-urlencode 'days=7' --data-urlencode 'project=always-on' \
+  --data-urlencode 'q=工具' --data-urlencode 'limit=20'
+```
+
+- `days` 默认 7，范围 1–3650；`limit` 默认 20，范围 1–100。非法参数返回 HTTP 400。
+- `project` 可选，与 search 展示的摘要项目名精确匹配，不从调用者 cwd 推断。`q` 可选，忽略大小写，空白分隔的词须全部出现在完整摘要、会话标题或项目名中；先筛选，再截断。
+- 时间窗口是最近 `days × 24` 小时，含两端，不包括未来；按摘要 `ts_end` 倒序，同一时间按摘要编号倒序。缺结束时间时依次用 `ts_start`、`created_at`；旧会话后来补写摘要不会因此变成最近工作。长会话的每段摘要分别返回，不合并。
+- 响应字段为 `items`、`days`、`since`、`until`、`project`、`query`、`limit`、`has_more`。时间统一为 UTC ISO 8601；`has_more` 表示范围和筛选条件下还有条目。
+- 每条包含 `id`（`sNNN`）、`time`、`provider`、`project`、`cwd`、`session_id`（provider 侧索引编号）、`session_title`、`paseo_agents`（`id/title/status/archived` 的数组）、`goals`、`results`、`open_items`、`notes`、`truncated`、`truncated_fields`。缺值用空字符串，未匹配 Paseo 时数组为空；同一 provider 会话匹配多个 Paseo agent 时全部列出。状态是文件最后保存的状态，需要现场确认时再查 Paseo。
+- `goals/results/open_items` 分别提取“目标／结果／遗留”行，重复标签按原顺序以换行连接；其他标签及无标签内容保留在 `notes`，不推测目标或结论。
+- 每条自然语言文本（以上四个正文、会话标题、所有 Paseo 标题和状态）合计不超过 280 字符；ID、cwd 等定位字段保留完整，不计入这个文字预算。截断处带 `…`，`truncated=true`，`truncated_fields` 列出字段名（包括 `paseo_agents.0.title` 等路径）。全文用 `amh show sNNN` 查看。
+
+接口只读取现有摘要和 Paseo agent 文件，不调用模型、不修改摘要、不连接 Paseo daemon。部署后需重启 hub 才能加载新接口。
+
 ## Code agent
 
 在 Settings 中填写本地 code agent 命令，推荐：
