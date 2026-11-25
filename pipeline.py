@@ -31,7 +31,7 @@ REVIEW_CONTEXT_CHARS = 50000  # digests shown per review call
 REVIEW_BATCHES_PER_RUN = 3
 
 DIGEST_PROMPT = MEMORY_AGENT_MARK + """
-你在为 coding-agent 会话写摘要，供之后整理长期记忆和写工作日志使用。会话已预先裁剪：工具输出和推理已删除，→ 开头是工具调用摘要，✗ 开头是失败的工具调用。
+你在为 agent 会话写摘要，供之后整理长期记忆和写工作日志使用。会话不只是写代码，也有调研、分析、学习、整理资料，以及替用户判断和转派任务的会话。会话已预先裁剪：工具输出和推理已删除，→ 开头是工具调用摘要，✗ 开头是失败的工具调用。
 每个会话的标题行给出启动目录所在的项目（project）和实际工作过的项目（涉及）。标注“接续”的会话附有前文摘要，只总结新出现的部分，不要重复前文。
 
 对每个会话给出：
@@ -44,19 +44,21 @@ DIGEST_PROMPT = MEMORY_AGENT_MARK + """
   - 纠正：用户纠正 agent 的地方，agent 原来怎么以为、实际是怎样
   - 问题：遇到的问题、查到的真正原因和解决办法
   - 环境：这次了解到的机器、服务、工具、账号、目录用途等情况
+  - 结论：调研、分析、学习得出的结论和判断依据，以及写在了哪个文件
   - 遗留：没完成或等用户决定的事
   - 用户原话：用户明确表达的要求、偏好、纠正或决定，用「」逐字引用用户消息里的原文，不改写、不拼接
-  没有内容的项省略。助手复述的已有记忆（来自 agent-memory）不算新信息，除非这次会话证实或推翻了它。不要写入密钥、密码、token，也不写健康、财务、行踪、家庭、身份等个人隐私。
+  没有内容的项省略。助手复述的已有记忆（来自 agent-memory）不算新信息，除非这次会话证实或推翻了它。不要写入密钥、密码、token，也不写健康、个人财务状况（收入、资产、账户、持仓金额）、行踪、家庭、身份等个人隐私；对公司、市场、标的的分析不算个人隐私。
+用户消息里也会有程序代发的内容（例如 <paseo-system> 包着的 agent 消息、定时醒来、插件通知），它们不是用户说的话，不要当作用户原话引用。
 
 只输出 JSON：{"digests":[{"session":"S1","project":"项目名","skip":false,"digest":"..."}]}
 """
 
 # What each built-in kind holds; the consolidation prompt lists them.
 KIND_GUIDE = {
-    "user": "关于用户：用户本人跨任务都成立的做事方式和偏好（怎么沟通、怎么协作、对 agent 的通用要求）、长期在追求的目标，以及 agent 常误解用户的地方。某个产品或项目要做什么、应该怎么设计，不是关于用户，记到 works 或 history",
+    "user": "关于用户：用户本人跨任务都成立的做事方式和偏好（怎么沟通、怎么协作、对 agent 的通用要求）、长期在追求的目标、关注的领域和已有的知识背景（学过什么、在学什么、哪些不用再解释），以及 agent 常误解用户的地方。某个产品或项目要做什么、应该怎么设计，不是关于用户，记到 works 或 history",
     "environment": "环境：机器和它们之间的连接，什么服务在哪里跑、什么版本，可用的 agent、工具和账号，额度限制，环境对操作的反应",
-    "works": "项目：每个项目是什么、为什么存在、处在什么阶段（在做、搁置、放弃、只是参考），项目之间的关系（副本、依赖、取代），大的或别人的代码库里难找的入口",
-    "history": "经历：做过的决定和理由、否定过的方案、方向的转变、实验和调研的结论及其所在位置",
+    "works": "项目：每个项目是什么、为什么存在、处在什么阶段（在做、搁置、放弃、只是参考），项目之间的关系（副本、依赖、取代），大的或别人的代码库里难找的入口。项目不只是代码仓库，也包括调研课题、学习计划、长期跟踪的研究对象和资料目录",
+    "history": "经历：做过的决定和理由、否定过的方案、方向的转变；实验、调研、分析的结论，用户的判断和依据，以及详细内容所在的文件",
     "practice": "做法：反复做的操作怎么做才行得通，失败的真正原因和解决办法",
     "agent": "agent 自己：每个 agent 擅长什么、在这里表现如何，agent 在这里犯过的错和被纠正的方式",
 }
@@ -65,13 +67,14 @@ KIND_GUIDE = {
 RECORD_GUIDE = """
 记之前先回答三个问题，有一个答不上就不记：
 1. 以后什么情况下会用上？说不出具体情况就不记。
-2. 到时候在现场能自己弄清楚吗？用 ls、grep、读文件几分钟就能知道的不记；只在用户脑子里、要试错才知道、要在大量代码里找的才记。
+2. 到时候在现场能自己弄清楚吗？用 ls、grep、读文件几分钟就能知道的不记；只在用户脑子里、要试错才知道、要在大量代码或资料里找的才记。
 3. 多久会变？很快就会变的不记，例如进度、测试通过数、是否已提交、“截至某日尚未完成”。
 最有价值的是用户的纠正（agent 以为的和实际不一样的地方），失败后找到的真正原因，用户授予或收回的权限（哪些事可以直接做，哪些事做之前要先问），以及试过才弄通的环境：某个工具要怎么装、怎么连上、用哪个路径或权限才行（例如“只装 CLI 不够，要装 App 走 Bridge”“经 SSH 调用要写完整路径”），记为 environment。
 
 不要记：
-- 个人隐私：健康、财务、行踪、家庭、身份等个人生活信息，即使和工作有间接关系
-- “已有说明文件”里已经写过的内容。只有这些文件 agent 每次都会读到
+- 个人隐私：健康、个人财务状况（收入、资产、账户、持仓金额）、行踪、家庭、身份等个人生活信息，即使和工作有间接关系。对公司、市场、标的的分析和结论不算隐私
+- “已有说明文件”里已经写过的内容，换个说法复述也算。只有这些文件 agent 每次都会读到；某个 agent 自己的说明（例如常驻插件交给它的说明和规矩）已经写了的做法，不要再记成它的 practice
+- agent 自己的工作流程本身：它照着说明文件做的步骤，只有说明文件没写、试错才知道的部分才记
 - 一次性问答的答案本身；问题透露出的长期兴趣可以记
 - 只对那一次有意义的过程细节
 - 助手提出而用户没有采纳的建议
@@ -92,13 +95,14 @@ kind 只能是下面之一：
 怎么写：
 - 每条记忆只陈述一件事，脱离上下文也能看懂；日期写成绝对日期。title 是一行索引，只看 title 就要能判断什么时候需要展开它。
 - practice 的 content 分三行写：“规则：……”“依据：怎么知道它成立”“陷阱：……”（没有就省略这一行）。
+- when：什么情况下用得上，写成具体场景，例如“操作小红书 App 时”“在宿主上经 SSH 跑命令时”“给常驻挑派活的 provider 时”。只有不管做什么任务都该知道的（沟通语言、时区、对所有 agent 的通用要求、当前项目是什么）写“每次”。拿不准就写场景：写了“每次”的会在每个会话开头注入，其余的在消息和场景相关时才给。add、revise、supersede 都要给。
 - aliases：3–6 个别名，是以后用户或 agent 真会打出来、但标题和内容里没有的具体说法：缩写、英文名、命令名、报错里的词、口头叫法（例如“小红书”配“xhs”“RedNote”，“压缩”配“上下文满了”“compact”）。不要写抽象的概括（如“外置大脑”“工作流优化”），没人会用这种词去找。add、revise、supersede 都要给。
 - certainty：会话里有结果证明它成立（跑通了、用户确认了、亲眼看到了）为 confirmed；推测、计划、还没试过为 unconfirmed。
 - 不写密钥、密码、token。
 """
 
 CONSOLIDATE_PROMPT = MEMORY_AGENT_MARK + """
-你在维护一个 agent 对这套系统的长期记忆：它在这里工作，要越来越熟悉这里的环境、项目、做事方式和一起工作的用户。
+你在维护这台机器上各个 agent 共用的长期记忆：写代码的、调研分析的、陪用户学习的，还有替用户判断和转派任务的 agent。它们要越来越熟悉这里的环境、项目、做事方式和一起工作的用户。
 下面是已有的相关记忆（M 开头）、用户删除或归档过的记忆、agent 已经会读到的说明文件，以及新的会话摘要（D 开头）。
 """ + RECORD_GUIDE + """
 根据输入输出对记忆的操作：
@@ -117,7 +121,7 @@ CONSOLIDATE_PROMPT = MEMORY_AGENT_MARK + """
 
 只输出 JSON：
 {"ops":[
- {"op":"add","kind":"user","scope":"global","title":"短标题","content":"...","aliases":["...","..."],"origin":"explicit","certainty":"confirmed","evidence":[{"input":"D1","quote":"..."}]},
+ {"op":"add","kind":"user","scope":"global","title":"短标题","content":"...","when":"...","aliases":["...","..."],"origin":"explicit","certainty":"confirmed","evidence":[{"input":"D1","quote":"..."}]},
  {"op":"confirm","id":"M2","evidence":[{"input":"D1","quote":"..."}]},
  {"op":"revise","id":"M3","kind":"practice","title":"...","content":"规则：...\n依据：...\n陷阱：...","origin":"inferred","certainty":"confirmed","reason":"...","evidence":[...]},
  {"op":"supersede","id":"M4","title":"...","content":"...","origin":"explicit","certainty":"unconfirmed","reason":"...","evidence":[...]},
@@ -126,19 +130,20 @@ CONSOLIDATE_PROMPT = MEMORY_AGENT_MARK + """
 """
 
 REVIEW_PROMPT = MEMORY_AGENT_MARK + """
-你在复查一个 agent 对这套系统的长期记忆：它在这里工作，要越来越熟悉这里的环境、项目、做事方式和一起工作的用户。记错的东西比没记更糟，它会让 agent 在出错时怀疑自己而不是怀疑记忆。
+你在复查这台机器上各个 agent 共用的长期记忆：写代码的、调研分析的、陪用户学习的，还有替用户判断和转派任务的 agent。它们要越来越熟悉这里的环境、项目、做事方式和一起工作的用户。记错的东西比没记更糟，它会让 agent 在出错时怀疑自己而不是怀疑记忆。
 下面是要复查的记忆（M 开头，附当初的证据）、用户删除或归档过的记忆、agent 已经会读到的说明文件，以及相关的会话摘要（D 开头，包括证据所在的摘要和之后的新会话）。
 """ + RECORD_GUIDE + """
 对每条记忆给出一个操作：
 - keep：仍然成立、值得记，分类和写法也没问题。
-- revise：需要修正或补充，或者 kind、certainty、title、写法不对。改了内容就必须带 evidence；只改 kind、certainty、title、aliases 可以不带。都要给 reason，说明改了什么、为什么。
-- 标着“缺别名”的记忆，即使别的都没问题，也用 revise 补上 aliases（可以只给 aliases 和 reason）。
+- revise：需要修正或补充，或者 kind、certainty、title、写法不对。改了内容就必须带 evidence；只改 kind、certainty、title、aliases、when 可以不带。都要给 reason，说明改了什么、为什么。
+- 标着“缺别名”或“缺用途”的记忆，即使别的都没问题，也用 revise 补上 aliases 或 when（可以只给这两项和 reason）。“用途：每次”的记忆如果其实只在某类任务里用得上，改成具体场景。
 - retire：不再成立（之后的会话表明情况变了、方案已放弃），或者按上面的标准本来就不该记（进度快照、说明文件已写过、隐私、现场一查就知道）。必须给出 reason，有相关输入时带上 evidence。
 规则：
 - 之后的会话和记忆矛盾时，以较新的为准。
 - 拿不准是否还成立时选 keep 或 revise，并把 certainty 标为 unconfirmed，不要直接 retire。
 - kind 不对的改 kind：产品需求和设计决定从 user 改为 history 或 works；已经实现、写进代码或文档的，或者后来被推翻的，retire。
 - 和“用户删除或归档过的记忆”是同一类内容的，retire，reason 写明和哪条同类。
+- 每条附有 agent 用到它的次数（按消息补充、被搜到、被展开）。没被用到过不等于没用，有的事很久才遇到一次；但如果它只针对很窄、多半不会再遇到的一次性情况，或者内容别处已经写过，就 retire。用得上的场景写得太窄或太宽，导致该给的时候没给、不该给的时候给了，就改 when。
 - 带“agent 报告”的记忆，是有 agent 在用它时发现和现场不符。报告是线索，不是证据：会话摘要能证实时 revise 或 retire；证实不了时至少把 certainty 标为 unconfirmed，并在 reason 里说明。
 - evidence 的 quote 逐字摘自所引用的输入；origin 规则与写入时相同：证据是用户原话且没有超出原话的意思为 explicit，否则为 inferred。
 
@@ -147,7 +152,7 @@ REVIEW_PROMPT = MEMORY_AGENT_MARK + """
  {"op":"keep","id":"M1"},
  {"op":"revise","id":"M2","kind":"practice","certainty":"confirmed","title":"...","content":"规则：...\n依据：...","reason":"...","evidence":[{"input":"D1","quote":"..."}]},
  {"op":"revise","id":"M3","kind":"environment","certainty":"unconfirmed","reason":"..."},
- {"op":"revise","id":"M5","aliases":["...","..."],"reason":"补别名"},
+ {"op":"revise","id":"M5","aliases":["...","..."],"when":"...","reason":"补别名和用途"},
  {"op":"retire","id":"M4","reason":"..."}
 ]}
 """
@@ -463,6 +468,7 @@ def memory_context(c, cfg, scopes):
         notes += [label for flag, label in ((m["status"] == "stale", "已过期"), (m["pinned"], "已固定"), (m["origin"] == "explicit", "用户明确表达"),
                                             (m["certainty"] == "unconfirmed", "未验证"), (m["certainty"] == "confirmed", "已验证"))
                   if flag]
+        notes += [f"用途：{m['applies']}"] if m["applies"] else []
         line = f"{alias} [{m['kind']}] {m['scope']} · {m['title']}：{clip(m['content'], 500)}（{'，'.join(notes)}）"
         if used + len(line) > MEMORY_CONTEXT_CHARS:
             break
@@ -548,6 +554,17 @@ def overlapping_digests(c, ref, from_seq, to_seq):
                      (ref, to_seq, from_seq)).fetchall()
 
 
+def usage_note(c, m) -> str:
+    """How agents used it, for the reviewer: briefs give everything, so only the other ways count."""
+    rows = dict(c.execute(f"SELECT op, COUNT(*) FROM recalls WHERE memory_id=? AND op IN ({','.join('?' * len(mem.USED_OPS))}) GROUP BY op",
+                          (m["id"], *mem.USED_OPS)).fetchall())
+    if mem.every_session(m):
+        return "每次进简报"
+    days = mem.days_between(m["created_at"], now_iso())
+    used = "、".join(f"{label} {rows[op]} 次" for op, label in (("prompt", "按消息补充"), ("search", "被搜到"), ("show", "被展开")) if rows.get(op))
+    return f"写入 {days:.0f} 天来" + (used or "没被用到过")
+
+
 def build_review_batch(c, cfg, memories):
     """Memory lines with their evidence, plus the digests behind that evidence and the later digests
     of the same projects (newest first), within REVIEW_CONTEXT_CHARS."""
@@ -578,6 +595,8 @@ def build_review_batch(c, cfg, memories):
         notes += [{"confirmed": "已验证", "unconfirmed": "未验证"}[m["certainty"]]] if m["certainty"] else []
         notes += ["已过期"] if m["status"] == "stale" else []
         notes += [f"别名：{'、'.join(mem.aliases_of(m))}" if mem.aliases_of(m) else "缺别名"]
+        notes += [f"用途：{m['applies']}" if m["applies"] else "缺用途"]
+        notes += [usage_note(c, m)]
         lines.append(f"{alias} [{m['kind']}] {m['scope']} · {m['title']}：{m['content']}（{'，'.join(notes)}）")
         for f in c.execute("SELECT * FROM recalls WHERE op='flag' AND memory_id=? AND at>=? ORDER BY at", (m["id"], m["reviewed_at"] or "")):
             lines.append(f"  agent 报告（{(f['at'] or '')[:10]} {f['agent'] or '-'}，用这条记忆时发现）：{clip(f['query'], 300)}")
@@ -598,11 +617,16 @@ def build_review_batch(c, cfg, memories):
     return aliases, "\n".join(lines), inputs, blocks, projects
 
 
-def review_step(cfg, trigger) -> dict | None:
-    """Re-check one batch of due memories against their evidence and later sessions."""
+def review_step(cfg, trigger, scope=None) -> dict | None:
+    """Re-check one batch of due memories against their evidence and later sessions. With a scope,
+    its live unpinned memories are reviewed whether due or not, least recently reviewed first (manage.py review)."""
     c = conn()
     try:
-        due = review_due(c, cfg)[:REVIEW_ITEMS]
+        if scope:
+            due = c.execute("SELECT * FROM memories WHERE status IN ('active','stale') AND pinned=0 AND scope=? ORDER BY COALESCE(reviewed_at,'')",
+                            (scope,)).fetchall()[:REVIEW_ITEMS]
+        else:
+            due = review_due(c, cfg)[:REVIEW_ITEMS]
         if not due:
             return None
         aliases, mem_text, inputs, blocks, projects = build_review_batch(c, cfg, due)
@@ -626,32 +650,45 @@ def review_step(cfg, trigger) -> dict | None:
 
 
 ALIAS_PROMPT = MEMORY_AGENT_MARK + """
-下面是一个 agent 的长期记忆。给每条写 3–6 个别名：以后用户或 agent 真会打出来、但标题和内容里没有的具体说法，例如缩写、英文名、命令名、报错里的词、口头叫法（“小红书”配“xhs”“RedNote”，“压缩”配“上下文满了”“compact”）。不要写抽象的概括（如“外置大脑”“工作流优化”），没人会用这种词去找。不要改记忆本身。
+下面是这台机器上各个 agent 共用的长期记忆。给每条补上：
+- aliases：3–6 个别名，是以后用户或 agent 真会打出来、但标题和内容里没有的具体说法，例如缩写、英文名、命令名、报错里的词、口头叫法（“小红书”配“xhs”“RedNote”，“压缩”配“上下文满了”“compact”）。不要写抽象的概括（如“外置大脑”“工作流优化”），没人会用这种词去找。
+- when：什么情况下用得上，写成具体场景，例如“操作小红书 App 时”“在宿主上经 SSH 跑命令时”“给常驻挑派活的 provider 时”。只有不管做什么任务都该知道的（沟通语言、时区、对所有 agent 的通用要求、某个项目是什么）写“每次”；写了“每次”的会在每个会话开头注入，所以拿不准就写场景。
+已经有的那一项可以不给。不要改记忆本身。
 
-只输出 JSON：{"aliases":{"M1":["...","..."],"M2":["..."]}}
+只输出 JSON：{"tags":{"M1":{"aliases":["...","..."],"when":"..."},"M2":{"when":"每次"}}}
 """
 
 
 def alias_step(cfg, limit=60) -> dict:
-    """Give aliases to live memories that have none; one call. Aliases change nothing a memory says."""
+    """Give aliases and `when` to live memories missing either; one call. Neither changes what a memory says."""
     c = conn()
     try:
-        rows = c.execute("SELECT * FROM memories WHERE status IN ('active','stale') AND COALESCE(aliases,'') IN ('','[]') ORDER BY last_confirmed_at DESC LIMIT ?",
-                         (limit,)).fetchall()
+        rows = c.execute("""SELECT * FROM memories WHERE status IN ('active','stale') AND (COALESCE(aliases,'') IN ('','[]') OR COALESCE(applies,'')='')
+                            ORDER BY last_confirmed_at DESC LIMIT ?""", (limit,)).fetchall()
         if not rows:
-            return {"aliases": 0}
+            return {"tagged": 0}
         aliases = {f"M{i + 1}": m for i, m in enumerate(rows)}
-        prompt = ALIAS_PROMPT + "\n" + "\n".join(f"{a} [{m['kind']}] {m['scope']} · {m['title']}：{m['content']}" for a, m in aliases.items())
+        prompt = ALIAS_PROMPT + "\n" + "\n".join(
+            f"{a} [{m['kind']}] {m['scope']} · {m['title']}：{m['content']}"
+            + "".join(f"（已有{label}：{v}）" for label, v in (("别名", "、".join(mem.aliases_of(m))), ("用途", m["applies"])) if v)
+            for a, m in aliases.items())
 
         def work(bid):
             result = ask(c, bid, cfg["memory_agent_command"], prompt, cfg["memory_agent_timeout_seconds"])
             done = 0
-            for a, names in (result.get("aliases") or {}).items():
-                m, names = aliases.get(str(a)), mem.clean_aliases(names)
-                if m and names:
-                    mem.update_memory(c, m["id"], "model", "aliases", bid, note="补别名", aliases=json.dumps(names, ensure_ascii=False))
+            for a, tags in (result.get("tags") or {}).items():
+                m = aliases.get(str(a))
+                if not m or not isinstance(tags, dict):
+                    continue
+                fields = {}
+                if (names := mem.clean_aliases(tags.get("aliases"))) and not mem.aliases_of(m):
+                    fields["aliases"] = json.dumps(names, ensure_ascii=False)
+                if (when := mem.clean_applies(tags.get("when"))) and not m["applies"]:
+                    fields["applies"] = when
+                if fields:
+                    mem.update_memory(c, m["id"], "model", "aliases", bid, note="补别名和用途", **fields)
                     done += 1
-            return {"aliases": done, "asked": len(rows)}
+            return {"tagged": done, "asked": len(rows)}
 
         return in_batch(c, "aliases", "manual", work)
     finally:

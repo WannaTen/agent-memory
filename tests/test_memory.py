@@ -151,6 +151,18 @@ class CoreTest(unittest.TestCase):
         stats = mem.apply_review(self.c, self.cfg, [{"op": "revise", "id": "M1", "aliases": ["Chinese", "zh", "简体"]}], {}, {"M1": m["id"]}, None)
         self.assertEqual(stats["kept"], 1)
 
+    def test_when_a_memory_is_of_use_comes_with_writes_and_reviews(self):
+        self.apply([{"op": "add", "title": "收藏", "content": "浏览小红书时可直接收藏", "when": "浏览小红书时", "origin": "explicit",
+                     "evidence": [{"input": "D1", "quote": "以后都用中文回复"}]},
+                    {"op": "add", "title": "语言", "content": "始终用中文回复", "when": "always", "evidence": [{"input": "D1", "quote": "以后都用中文回复"}]}])
+        rows = {m["title"]: m for m in self.c.execute("SELECT * FROM memories")}
+        self.assertEqual((rows["收藏"]["applies"], rows["语言"]["applies"]), ("浏览小红书时", mem.ALWAYS))
+        m = rows["语言"]
+        mem.user_action(self.c, m["id"], "pin")
+        stats = mem.apply_review(self.c, self.cfg, [{"op": "revise", "id": "M1", "when": "回复用户时", "reason": "只在回复时"}], {}, {"M1": m["id"]}, None)
+        self.assertEqual((stats["aliases"], stats["proposals"]), (1, 0))
+        self.assertEqual(mem.get(self.c, m["id"])["applies"], "回复用户时")
+
     def test_pinned_or_explicit_memories_only_get_proposals(self):
         _, m = self.add()
         revise = {"op": "revise", "id": "M1", "content": "推断出的新内容", "evidence": [{"input": "D1", "quote": "x"}]}
@@ -184,6 +196,24 @@ class CoreTest(unittest.TestCase):
         self.assertIsNone(mem.get(self.c, m["id"]))
         self.assertEqual(self.c.execute("SELECT COUNT(*) FROM evidence WHERE memory_id=?", (m["id"],)).fetchone()[0], 0)
         self.assertEqual(mem.get(self.c, pinned["id"])["status"], "active")
+
+    def test_use_keeps_a_situational_memory_alive_and_showing_revives_it(self):
+        _, m = self.add()  # kind default, no `applies`: situational
+        _, used = self.add(content="常被补充的")
+        _, every = self.add(content="每次都要的")
+        mem.update_memory(self.c, every["id"], "test", "aliases", None, applies=mem.ALWAYS)
+        self.c.execute("UPDATE memories SET last_confirmed_at='2026-01-01T00:00:00.000Z', created_at='2026-01-01T00:00:00.000Z'")
+        import recall
+        recall.log(self.c, "prompt", [used["id"]])
+        self.c.execute("UPDATE recalls SET at='2026-02-20T00:00:00.000Z'")
+        recall.log(self.c, "brief", [m["id"]])  # a brief is not use
+        stats = mem.run_lifecycle(self.c, self.cfg, now="2026-03-01T00:00:00.000Z")
+        self.assertEqual(stats["stale"], 2)
+        status = {x: mem.get(self.c, x)["status"] for x in (m["id"], used["id"], every["id"])}
+        self.assertEqual(status, {m["id"]: "stale", used["id"]: "active", every["id"]: "stale"})
+        self.assertIn("也没被用到", self.c.execute("SELECT note FROM memory_versions WHERE memory_id=? ORDER BY id DESC", (m["id"],)).fetchone()[0])
+        recall.call(self.c, self.cfg, {"op": "show", "ids": [m["id"][:8]]})
+        self.assertEqual(mem.get(self.c, m["id"])["status"], "active")
 
     def test_confirm_revives_a_stale_memory(self):
         _, m = self.add()
@@ -274,13 +304,13 @@ log = pathlib.Path(sys.argv[1])
 with log.open("a") as f:
     f.write(json.dumps(prompt) + "\\n")
 replies = json.loads(log.with_name("reply.json").read_text()) if log.with_name("reply.json").exists() else {}
-stage = next((k for k, mark in (("digest", "会话写摘要"), ("consolidate", "维护一个 agent"), ("review", "复查一个 agent")) if mark in prompt), "")
+stage = next((k for k, mark in (("digest", "会话写摘要"), ("consolidate", "维护这台机器上"), ("review", "复查这台机器上"), ("tags", "给每条补上")) if mark in prompt), "")
 if stage in replies:
     out = replies[stage]
-elif "你在为 coding-agent 会话写摘要" in prompt:
+elif "你在为 agent 会话写摘要" in prompt:
     aliases = re.findall(r"^### (S\\d+)", prompt, re.M)
     out = {"digests": [{"session": a, "digest": "目标：测试\\n用户原话：「以后都用中文回复」"} for a in aliases]}
-elif "你在维护一个 agent" in prompt:
+elif "你在维护这台机器上" in prompt:
     inputs = re.findall(r"^### ([DX]\\d+)", prompt, re.M)
     d = next(i for i in inputs if i.startswith("D")) if any(i.startswith("D") for i in inputs) else inputs[0]
     if re.search(r"^M1 ", prompt, re.M):
@@ -431,13 +461,33 @@ class PipelineTest(unittest.TestCase):
         r = pipeline.review_step(cfg, "manual")
         self.assertEqual((r["reviewed"], r["retire"]), (1, 1))
         prompt = self.prompts()[-1]
-        self.assertIn("M1 [environment] global · 语言：始终用中文回复（最近确认 2026-10-01，推断，缺别名）", prompt)
+        self.assertIn("M1 [environment] global · 语言：始终用中文回复（最近确认 2026-10-01，推断，缺别名，缺用途，写入 0 天来没被用到过）", prompt)
         self.assertIn("证据：「以后都用中文回复」（D1）", prompt)
         self.assertIn("### D2 · 会话摘要", prompt)
         self.assertIn("## 用户删除或归档过的记忆\n", prompt)
         self.assertEqual(mem.get(c, m["id"])["status"], "retired")
         self.assertIsNone(pipeline.review_step(cfg, "manual"))
         self.assertFalse(pipeline.should_review(c, cfg, "auto"))
+        c.close()
+
+    def test_a_scope_can_be_reviewed_before_it_is_due_and_tags_filled_in(self):
+        self.write_session("s1", msg("user", "以后都用中文回复"), msg("user", "好"))
+        store.scan()
+        cfg = store.config()
+        pipeline.digest_step(cfg, "manual")
+        pipeline.consolidate_step(cfg, "manual")
+        c = store.conn()
+        m = c.execute("SELECT * FROM memories").fetchone()
+        self.assertEqual(pipeline.review_due(c, cfg), [])
+        self.assertIsNone(pipeline.review_step(cfg, "manual", "project:elsewhere"))
+        (self.src / "reply.json").write_text(json.dumps({"review": {"ops": [{"op": "keep", "id": "M1"}]},
+                                                         "tags": {"tags": {"M1": {"when": "每次", "aliases": ["Chinese"]}}}}, ensure_ascii=False))
+        self.assertEqual(pipeline.review_step(cfg, "manual", m["scope"])["reviewed"], 1)
+        self.assertEqual(pipeline.alias_step(cfg), {"tagged": 1, "asked": 1})
+        self.assertIn("M1 [default] global · 语言：始终用中文回复", self.prompts()[-1])
+        m = mem.get(c, m["id"])
+        self.assertEqual((m["applies"], mem.aliases_of(m)), (mem.ALWAYS, ["Chinese"]))
+        self.assertEqual(pipeline.alias_step(cfg), {"tagged": 0})
         c.close()
 
     def test_redigest_drops_recent_digests_and_keeps_memories(self):
@@ -536,7 +586,7 @@ class PipelineTest(unittest.TestCase):
         self.assertIn("#1 应该记：「以后都用中文回复」 · 长期偏好", replay.list_cases(c))
         run = replay.run_replay(c, store.config(), instructions="试用的规则")
         self.assertEqual({r["case"]: r["ok"] for r in run["results"]}, {keep["id"]: True, not_user["id"]: True, never["id"]: False})
-        self.assertEqual(len([p for p in self.prompts() if "维护一个 agent" in p]), 1)  # one call for the shared digest
+        self.assertEqual(len([p for p in self.prompts() if "维护这台机器上" in p]), 1)  # one call for the shared digest
         self.assertIn("试用的规则", self.prompts()[-1])
         self.assertIn("## 已有记忆\n（暂无）", self.prompts()[-1])
         self.assertEqual(c.execute("SELECT COUNT(*) FROM memories").fetchone()[0], 0)
@@ -653,7 +703,11 @@ class PipelineTest(unittest.TestCase):
         (repo / ".git").mkdir(parents=True)
         (repo / "AGENTS.md").write_text("Python 一律用 uv")
         (self.src / "global.md").write_text("回复用中文")
-        store.update_config({"instruction_files": [str(self.src / "global.md"), str(self.src / "missing.md")],
+        (self.src / "rules.md").write_text("派活只用 hand_off")
+        (self.src / "elsewhere.md").write_text("别的项目的规矩")
+        store.update_config({"instruction_files": [str(self.src / "global.md"), str(self.src / "missing.md"),
+                                                   {"path": str(self.src / "rules.md"), "project": "repo"},
+                                                   {"path": str(self.src / "elsewhere.md"), "project": "other"}],
                              "sources": {"claude": {"kind": "claude", "enabled": True, "path": str(self.src)},
                                          "cm": {"kind": "claude-memory", "enabled": True, "path": str(self.src)}}})
         store.scan()
@@ -665,13 +719,16 @@ class PipelineTest(unittest.TestCase):
         self.write_session("s1", {**msg("user", "以后都用中文回复"), "cwd": str(repo)}, {**msg("user", "好"), "cwd": str(repo)})
         store.scan()
         self.assertTrue(pipeline.run_pipeline()["ok"])
-        prompt = [p for p in self.prompts() if "维护一个 agent" in p][-1]
+        prompt = [p for p in self.prompts() if "维护这台机器上" in p][-1]
         self.assertIn("回复用中文", prompt)
         self.assertIn("Python 一律用 uv", prompt)
+        self.assertIn("派活只用 hand_off", prompt)  # configured for this project
+        self.assertNotIn("别的项目的规矩", prompt)
         self.assertNotIn("用户说以后都用中文回复", prompt)
         shown = app.agent_memory(c)
         self.assertEqual([x["title"] for x in shown["imports"]], ["语言"])
-        self.assertEqual([(d["scope"], Path(d["path"]).name) for d in shown["instructions"]], [("global", "global.md"), ("repo", "AGENTS.md")])
+        self.assertEqual([(d["scope"], Path(d["path"]).name) for d in shown["instructions"]],
+                         [("global", "global.md"), ("repo", "rules.md"), ("other", "elsewhere.md"), ("repo", "AGENTS.md")])
         c.close()
 
     def test_auto_mode_waits_for_enough_inputs(self):

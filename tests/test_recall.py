@@ -52,20 +52,44 @@ class RecallTest(unittest.TestCase):
         text = out["text"]
         self.assertTrue(text.startswith("<system-reminder>\n以下是 agent-memory-hub") and text.endswith("</system-reminder>"))
         self.assertIn("自动提取的记忆，可能有用", text)
-        for mid in (self.lang, self.proxy, self.compact, self.guess):
+        for mid in (self.lang, self.compact, self.guess):
             self.assertIn(mid[:8], text)
+        # Not tagged yet: user and works memories count as always of use; a global environment one waits for a matching message.
+        self.assertNotIn(self.proxy[:8], text)
+        self.assertIn("另有 1 条只在特定场景用得上", text)
         self.assertNotIn(self.other[:8], text)
         self.assertIn("AIHOT 1 条", text)
         self.assertIn("〔未验证〕", text)
-        self.assertLess(text.index("## 关于用户"), text.index("## 环境"))
-        self.assertEqual(set(out["ids"]), {self.lang, self.proxy, self.compact, self.guess})
-        self.assertEqual(self.c.execute("SELECT COUNT(*) FROM recalls WHERE op='brief' AND session_id='s1'").fetchone()[0], 4)
+        self.assertLess(text.index("## 关于用户"), text.index("## 项目"))
+        self.assertLess(text.index("## 项目"), text.index("## 用到时再展开"))  # this project's situational ones by title
+        self.assertEqual(set(out["ids"]), {self.lang, self.guess})
+        self.assertEqual(self.c.execute("SELECT COUNT(*) FROM recalls WHERE op='brief' AND session_id='s1'").fetchone()[0], 2)
+
+    def test_brief_follows_when_a_memory_is_of_use(self):
+        mem.update_memory(self.c, self.proxy, "test", "aliases", None, applies="每次")
+        xhs = add(self.c, "浏览小红书时可直接收藏", "用户授权浏览小红书时直接收藏有意思的帖子", applies="浏览小红书时")
+        rule = add(self.c, "常驻派活只用 hand_off", "常驻用 hand_off 和 tell_session 派活", kind="practice", scope="project:always-on",
+                   applies="常驻派活时")
+        text = self.call(op="brief", project="paseo")["text"]
+        self.assertIn("## 环境", text)
+        self.assertIn(self.proxy[:8], text)
+        self.assertNotIn(xhs[:8], text)
+        self.assertNotIn(rule[:8], text)
+        self.assertIn(rule[:8], self.call(op="brief", project="always-on")["text"])  # its own project still lists it by title
+        out = self.call(op="prompt", project="paseo", session="x1", query="帮我浏览一下小红书上的帖子，有意思的收藏")
+        self.assertEqual(out["ids"], [xhs])
+
+    def test_prompts_sent_by_programs_get_no_memories(self):
+        query = "paseo 的压缩怎么触发？我在消息里发 /compact 好像没用"
+        for prefix in ('<paseo-system version="1" kind="agent-message">', "【定时醒来】 你是用户的常驻 agent。", "（这条是常驻插件自动发的）"):
+            self.assertEqual(self.call(op="prompt", project="paseo", session="w1", query=prefix + query)["ids"], [])
+        self.assertEqual(self.call(op="prompt", project="paseo", session="w1", query=query)["ids"], [self.compact])
 
     def test_brief_budget_moves_the_rest_to_titles_and_skips_stale(self):
         mem.update_memory(self.c, self.proxy, "test", "stale", None, status="stale")
         self.cfg["recall"]["brief_chars"] = 60
         out = self.call(op="brief", project="paseo")
-        self.assertIn("## 只列标题", out["text"])
+        self.assertIn("## 用到时再展开", out["text"])
         self.assertEqual(len(out["ids"]), 1)
         self.assertNotIn(self.proxy[:8], out["text"])
 
@@ -132,10 +156,11 @@ class RecallTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.call(op="flag", ids=[self.compact[:8]], query=" ")
         self.call(op="flag", ids=[self.compact[:8]], query="现在 agent 消息里的 /compact 也能触发压缩", agent="claude")
+        self.call(op="flag", ids=[self.lang[:8]], query="用户这次用英文", agent="claude")
         self.assertIn("待复查", self.call(op="brief", project="paseo")["text"])
         detail = mem.memory_detail(self.c, self.cfg, self.compact)
         self.assertEqual((detail["flags"], len(detail["reports"])), (1, 1))
-        self.assertGreaterEqual(detail["recalled"], 2)
+        self.assertGreaterEqual(detail["recalled"], 1)  # show; titles in a brief are not counted
 
     def test_sessions_link_to_paseo_at_display_time(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(paseo_sessions.Path, "home", return_value=Path(tmp)):

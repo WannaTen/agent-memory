@@ -1,8 +1,9 @@
 """Handing memories to agents; see docs/memory-design.md ("使用").
 
 Three ways in, all deterministic:
-- brief: injected at session start. Memories for this project and global ones, the most useful
-  in full within a budget, the rest as titles, plus which other projects have memories;
+- brief: injected at session start. Of this project's and the global memories, those every session
+  should know (`applies` is ALWAYS) in full within a budget; this project's situational ones as titles;
+  global situational ones not at all, they come when a message matches. Plus which other projects have memories;
 - relevant: per user message, a few more memories that match it well, not shown yet in that session;
 - search / show / flag: called by the agent itself through the `amh` command. search covers memories
   and the digests of past sessions; show opens either.
@@ -69,7 +70,7 @@ def rank(memories, query: str, project: str = "") -> list[tuple[float, int, dict
     qs = terms(query)
     if not qs or not memories:
         return []
-    docs = [(m, " ".join([m["title"] or "", *mem.aliases_of(m)]).lower(), " ".join([m["content"] or "", m["scope"], m["kind"] or ""]).lower())
+    docs = [(m, " ".join([m["title"] or "", m.get("applies") or "", *mem.aliases_of(m)]).lower(), " ".join([m["content"] or "", m["scope"], m["kind"] or ""]).lower())
             for m in memories]
     df = {t: sum(1 for _, title, body in docs if t in title or t in body) for t in qs}
     n = len(docs)
@@ -113,6 +114,9 @@ def wrap(text: str, cli: str) -> str:
     return f"<{TAG}>\n{note}\n{text.strip()}\n</{TAG}>"
 
 
+always = mem.every_session
+
+
 def brief(c, cfg, project="", cli="amh") -> tuple[str, list[str]]:
     """Session-start context: (text, ids shown in full)."""
     rc = cfg["recall"]
@@ -120,17 +124,23 @@ def brief(c, cfg, project="", cli="amh") -> tuple[str, list[str]]:
     def priority(m):
         return (not m["pinned"], -KIND_WEIGHT.get(m["kind"], 0.6) * m["score"] * scope_factor(m, project))
     full, index, room, index_room = [], [], rc["brief_chars"], rc["index_chars"]
+    situational = 0
     for m in sorted(here, key=priority):
+        if not always(m) and m["scope"] == "global":
+            situational += 1  # comes when a message is about it
+            continue
         text = line(m)
-        if len(text) <= room:
+        if always(m) and len(text) <= room:
             full.append(m)
             room -= len(text) + 1
         elif len(t := f"- {m['title']} ‹{short(m['id'])}›") <= index_room:
             index.append(m)
             index_room -= len(t) + 1
+        else:
+            situational += 1
     others = c.execute("""SELECT substr(scope, 9) AS p, COUNT(*) AS n FROM memories WHERE status='active' AND scope LIKE 'project:%' AND scope<>?
                           GROUP BY scope ORDER BY MAX(last_confirmed_at) DESC""", ("project:" + project,)).fetchall()
-    if not full and not index and not others:
+    if not full and not index and not others and not situational:
         return "", []
     out = [(f"当前项目：{project}。" if project else "") + f"需要更多时用 `{cli} search 关键词` 查找，它也会搜以前的会话（做过什么、当时怎么解决的）；`{cli} show <编号>` 看全文和来源。"]
     for kind, label in SECTIONS:
@@ -138,7 +148,9 @@ def brief(c, cfg, project="", cli="amh") -> tuple[str, list[str]]:
         if group:
             out += ["", f"## {label}", *group]
     if index:
-        out += ["", f"## 只列标题（`{cli} show <编号>` 展开）", *(f"- {m['title']} ‹{short(m['id'])}›" for m in index)]
+        out += ["", f"## 用到时再展开（`{cli} show <编号>`）", *(f"- {m['title']} ‹{short(m['id'])}›" for m in index)]
+    if situational:
+        out += ["", f"另有 {situational} 条只在特定场景用得上，消息和它们相关时会补充，也可以 `{cli} search`。"]
     if others:
         out += ["", "## 其他项目的记忆", "、".join(f"{r['p']} {r['n']} 条" for r in others[:20])
                 + f"（`{cli} search 关键词`，或 `{cli} brief --project 名字`）"]
@@ -154,9 +166,22 @@ def shown_in_session(c, session) -> set[str]:
                                     (session, last))}
 
 
+def automated(prompt, rc) -> bool:
+    """Sent by a program, not typed by the user: a relayed agent message, a scheduled wake-up, a plugin notice."""
+    for pattern in rc.get("skip_prompts") or ():
+        try:
+            if re.match(pattern, prompt or ""):
+                return True
+        except re.error:
+            continue
+    return False
+
+
 def relevant(c, cfg, prompt, project="", session="", cli="amh") -> tuple[str, list[str]]:
     """Per user message: a few memories of this project or global ones that match it well."""
     rc = cfg["recall"]
+    if automated(prompt, rc):
+        return "", []
     seen = shown_in_session(c, session)
     pool = [m for m in live(c, cfg, include_stale=False) if m["scope"] in ("global", "project:" + project) and m["id"] not in seen]
     hits = [m for s, n, m in rank(pool, prompt, project) if n >= 2 and s >= rc["prompt_min_score"]][:rc["prompt_hits"]]
@@ -257,6 +282,8 @@ def show(c, cfg, refs) -> tuple[str, list[str]]:
                 "用户明确表达" if m["origin"] == "explicit" else "推断", f"可信度 {mem.score(m, n, cfg):.2f}",
                 f"最近确认 {(m['last_confirmed_at'] or '')[:10]}", f"来源 {n} 个"]
         out = [f"‹{short(m['id'])}› {m['title']}", " · ".join(x for x in meta if x), m["content"] or ""]
+        if m["applies"]:
+            out.append("用得上的时候：" + m["applies"])
         if mem.aliases_of(m):
             out.append("别名：" + "、".join(mem.aliases_of(m)))
         evidence = c.execute("""SELECT e.*, s.source, s.title AS session_title FROM evidence e LEFT JOIN sessions s ON s.id=e.ref
@@ -302,6 +329,9 @@ def call(c, cfg, req: dict) -> dict:
     if not req.get("preview"):
         if op != "prompt" or ids:
             log(c, op, ids, req.get("agent"), req.get("session"), project, query)
+        if op == "show":
+            for mid in ids:
+                mem.revive(c, mid)
     return {"text": text, "ids": ids, "project": project}
 
 

@@ -8,7 +8,8 @@ they do not decide what memory should keep or spend quota testing it.
   python3 manage.py case list
   python3 manage.py case rm 编号
   python3 manage.py replay [--case 编号 …] [--instructions 文本 | --instructions-file 文件]
-  python3 manage.py aliases          give aliases to memories that have none (one model call; reviews do it too)
+  python3 manage.py aliases          give aliases and `when` to memories missing them (one model call; reviews do it too)
+  python3 manage.py review SCOPE     review one scope now, e.g. project:always-on after adding its instruction files
 
 AMH_DATA selects the data directory, as for app.py.
 """
@@ -36,10 +37,15 @@ def main(argv=None) -> int:
     s.add_argument("--case", action="append", type=int, help="只重放这些编号，可重复")
     s.add_argument("--instructions", help="试用的合并补充要求，不保存")
     s.add_argument("--instructions-file")
-    sub.add_parser("aliases", help="给还没有别名的记忆补别名（调用一次模型）")
+    sub.add_parser("aliases", help="给缺别名或缺用途的记忆补上（调用一次模型）")
+    s = sub.add_parser("review", help="立刻复查一个范围的记忆，不管是否到期（调用模型）")
+    s.add_argument("scope", help="global 或 project:<名字>")
     args = p.parse_args(argv)
     if args.cmd == "aliases":
         print(pipeline.alias_step(config()))
+        return 0
+    if args.cmd == "review":
+        print(pipeline.review_step(config(), "manual", args.scope))
         return 0
     c = conn()
     try:

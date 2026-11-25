@@ -40,7 +40,9 @@ KIND_POLICIES = {
     "practice": {"stale_after_days": 120, "half_life_days": 180, "archive_after_days": 90, "review_after_days": 30},
     "agent": {"stale_after_days": 90, "half_life_days": 180, "archive_after_days": 90, "review_after_days": 30},
 }
-# Instruction files agents already read; what they say is not recorded again.
+# Instruction files agents already read; what they say is not recorded again. An entry is a path (read by
+# every agent) or {"path": ..., "project": ...} for files only the sessions of one project get, such as the
+# instructions and rules a plugin hands its agent instead of a CLAUDE.md.
 INSTRUCTION_FILES = ["~/.claude/CLAUDE.md", "~/.codex/AGENTS.md", "/etc/claude-code/CLAUDE.md"]
 PROJECT_INSTRUCTION_FILES = ("CLAUDE.md", "CLAUDE.local.md", "AGENTS.md")
 
@@ -69,6 +71,10 @@ RECALL_DEFAULT = {
     "prompt_hits": 3,           # per user message: at most this many more memories that match it
     "prompt_min_score": 6,      # ... and only when they match this well
 }
+# Messages that reach UserPromptSubmit without the user typing them: agent-to-agent relays, scheduled
+# wake-ups, plugin notices. Matching them only injects memories nobody asked about. Regexes, searched
+# from the start of the message; `recall.skip_prompts` in config.json replaces the list.
+SKIP_PROMPTS = [r"\s*<paseo-system\b", r"\s*【(定时醒来|醒来|说明更新)", r"\s*[（(]这条是[^）)]*自动发的[）)]"]
 
 DEFAULT = {
     "scan_interval_minutes": 15,
@@ -116,7 +122,7 @@ CREATE TABLE IF NOT EXISTS imports(id TEXT PRIMARY KEY, source TEXT, path TEXT, 
   hash TEXT, updated_at TEXT, consumed_hash TEXT, removed_at TEXT);
 CREATE TABLE IF NOT EXISTS memories(id TEXT PRIMARY KEY, kind TEXT, scope TEXT, title TEXT, content TEXT, status TEXT, origin TEXT,
   pinned INTEGER DEFAULT 0, user_edited INTEGER DEFAULT 0, created_at TEXT, updated_at TEXT, last_confirmed_at TEXT, status_changed_at TEXT,
-  supersedes TEXT, superseded_by TEXT, merged_into TEXT, certainty TEXT, reviewed_at TEXT, aliases TEXT);
+  supersedes TEXT, superseded_by TEXT, merged_into TEXT, certainty TEXT, reviewed_at TEXT, aliases TEXT, applies TEXT);
 CREATE TABLE IF NOT EXISTS evidence(id INTEGER PRIMARY KEY AUTOINCREMENT, memory_id TEXT, source_kind TEXT, ref TEXT, from_seq INTEGER,
   to_seq INTEGER, quote TEXT, verified INTEGER, observed_at TEXT, op TEXT, batch_id INTEGER, created_at TEXT, UNIQUE(memory_id, ref));
 CREATE TABLE IF NOT EXISTS memory_versions(id INTEGER PRIMARY KEY AUTOINCREMENT, memory_id TEXT, op TEXT, actor TEXT, batch_id INTEGER,
@@ -180,17 +186,26 @@ def normalize(raw: dict) -> dict:
         cfg["trim"][k] = _int(cfg["trim"][k], TRIM_DEFAULT[k], lo)
     cfg["pipeline"] = _ints(raw.get("pipeline"), PIPELINE_DEFAULT)
     cfg["recall"] = _ints(raw.get("recall"), RECALL_DEFAULT)
+    skip = (raw.get("recall") or {}).get("skip_prompts") if isinstance(raw.get("recall"), dict) else None
+    cfg["recall"]["skip_prompts"] = [str(x) for x in skip if str(x).strip()] if isinstance(skip, list) else list(SKIP_PROMPTS)
     policies = raw.get("memory_policies") if isinstance(raw.get("memory_policies"), dict) else {}
     cfg["memory_policies"] = {str(k): _ints(v, {**POLICY_DEFAULT, **KIND_POLICIES.get(str(k), {})}, 1) for k, v in policies.items() if str(k).strip()}
     cfg["memory_policies"].setdefault("default", dict(POLICY_DEFAULT))
     for k, v in KIND_POLICIES.items():  # built-in kinds always exist; their values can be changed
         cfg["memory_policies"].setdefault(k, {**POLICY_DEFAULT, **v})
     files = raw.get("instruction_files")
-    cfg["instruction_files"] = [str(f) for f in files if str(f).strip()] if isinstance(files, list) else list(INSTRUCTION_FILES)
+    cfg["instruction_files"] = [f for f in (clean_instruction_file(x) for x in files) if f] if isinstance(files, list) else list(INSTRUCTION_FILES)
     # Once a config file exists it owns the source list, so default sources can be removed.
     if isinstance(raw.get("sources"), dict):
         cfg["sources"] = {k: v for k, v in raw["sources"].items() if isinstance(v, dict)}
     return cfg
+
+
+def clean_instruction_file(f):
+    if isinstance(f, dict):
+        path, project = str(f.get("path") or "").strip(), str(f.get("project") or "").strip()
+        return ({"path": path, "project": project} if project else path) if path else None
+    return str(f).strip() or None
 
 
 def config() -> dict:
@@ -239,7 +254,7 @@ def conn() -> sqlite3.Connection:
         c.close()
         raise RuntimeError(f"{DB} 是旧版数据库，请删除后重新扫描")
     for table, column, kind in (("events", "cwd", "TEXT"), ("digests", "projects", "TEXT"), ("digests", "consumed_batch", "INTEGER"),
-                                ("memories", "certainty", "TEXT"), ("memories", "reviewed_at", "TEXT"), ("memories", "aliases", "TEXT"), ("batches", "output", "TEXT"),
+                                ("memories", "certainty", "TEXT"), ("memories", "reviewed_at", "TEXT"), ("memories", "aliases", "TEXT"), ("memories", "applies", "TEXT"), ("batches", "output", "TEXT"),
                                 ("batches", "trace", "TEXT")):
         if column not in columns[table]:
             c.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
@@ -305,9 +320,13 @@ def project_name(cwd: str) -> str:
 
 
 def instruction_docs(c, cfg, projects=None, limit=None) -> list[dict]:
-    """Instruction files agents read on their own: the configured global ones, then CLAUDE.md /
-    AGENTS.md at the root of each project (all known projects when projects is None)."""
-    found = [("global", Path(f).expanduser()) for f in cfg["instruction_files"]]
+    """Instruction files agents read on their own: the configured global ones, those configured for
+    a project, then CLAUDE.md / AGENTS.md at the root of each project (all known projects when projects is None)."""
+    found = []
+    for f in cfg["instruction_files"]:
+        scope, path = (f["project"], f["path"]) if isinstance(f, dict) else ("global", f)
+        if scope == "global" or projects is None or scope in projects:
+            found.append((scope, Path(path).expanduser()))
     cwds = {r[0] for r in c.execute("SELECT DISTINCT cwd FROM events WHERE COALESCE(cwd, '') != '' UNION SELECT cwd FROM sessions WHERE COALESCE(cwd, '') != ''")}
     roots = {}
     for cwd in cwds:

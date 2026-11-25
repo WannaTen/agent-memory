@@ -244,7 +244,7 @@ input.edit{height:36px;padding:0 12px}
 
 <section id="agentmem" class="page"><h1 data-i18n="Agent memory">Agent memory</h1><p class="lede" data-i18n="AGENTMEM_LEDE">What Claude Code and Codex keep for themselves, and the instruction files they read. Shown for reference; none of it is recorded again here</p>
 <div class="section stack-lg"><div class="sectionhead"><h2 data-i18n="Their own memories">Their own memories</h2><span class="sub" id="importTotal"></span></div><div class="list" id="importList"></div></div>
-<div class="section stack"><div class="sectionhead"><h2 data-i18n="Instruction files">Instruction files</h2><span class="sub" data-i18n="Set the global ones in config.json · instruction_files">Set the global ones in config.json · instruction_files</span></div><div class="list" id="instructionList"></div></div></section>
+<div class="section stack"><div class="sectionhead"><h2 data-i18n="Instruction files">Instruction files</h2><span class="sub" data-i18n="Set the global ones in config.json · instruction_files">Set them in config.json · instruction_files; a project's own as {"path": …, "project": …}</span></div><div class="list" id="instructionList"></div></div></section>
 
 <section id="sources" class="page"><h1 data-i18n="Sources">Sources</h1><p class="lede" data-i18n="SOURCES_LEDE">Each source is an adapter: session logs, another agent's own memory, or a command</p><div class="section stack-lg" id="sourceList"></div><button class="btn stack" id="addSource"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg><span data-i18n="Add source">Add source</span></button>
 <div class="section stack panel" id="sourceEditor" hidden><form class="form" id="sourceForm">
@@ -288,6 +288,7 @@ const translations = {
   "Recall": "调用",
   "Why: ": "原因：",
   "Aliases": "别名",
+  "Of use when": "用得上的时候",
   "Deleted by you": "你删除的",
   "DELETE_CONFIRM": "删除这条记忆及其证据和历史？标题和内容会留在“你删除的”里，让模型以后不再记类似的东西。",
   "Stop using as a lesson": "不再作为教训",
@@ -382,7 +383,7 @@ const translations = {
   "AGENTMEM_LEDE": "Claude Code、Codex 自己记下的记忆，以及它们会读的说明文件。这里只做展示，内容不会再记进本系统的记忆",
   "Their own memories": "它们自己的记忆",
   "Instruction files": "说明文件",
-  "Set the global ones in config.json · instruction_files": "全局说明文件在 config.json 的 instruction_files 里配置",
+  "Set the global ones in config.json · instruction_files": "在 config.json 的 instruction_files 里配置；只给某个项目的写成 {\"path\": …, \"project\": …}",
   "All kinds": "全部类型",
   "No agent memories found in the enabled sources": "已开启的来源里没有找到 agent 自带的记忆",
   "No instruction files found": "没有找到说明文件",
@@ -769,7 +770,7 @@ async function showDetail(id) {
   const history = d.versions.map(v => `<div class="line"><span class="evidence-n">${esc(t(v.op))}</span><div class="rowmain"><div>${esc(t(v.actor))} · ${ago(v.created_at)}${v.note ? ' · ' + esc(v.note) : ''}</div>${v.before && content(v.before) !== content(v.after) ? `<div class="rowbody">${esc(content(v.before))} → ${esc(content(v.after))}</div>` : ''}</div></div>`).join('');
   const reports = d.reports.map(r => `<div class="line"><span class="evidence-n">${esc(t("flag"))}</span><div class="rowmain"><div>${esc(r.query)}</div><div class="rowmeta">${esc([r.agent, ago(r.at)].filter(Boolean).join(' · '))}</div></div></div>`).join('');
   const aliases = (() => { try { return JSON.parse(d.aliases || '[]'); } catch { return []; } })();
-  row.querySelector('.slot').innerHTML = `<div class="detail">${aliases.length ? `<h4>${t("Aliases")}</h4><div class="line">${esc(aliases.join('、'))}</div>` : ''}${reports ? `<h4>${t("Reports from agents")}</h4>${reports}` : ''}<h4>${t("Evidence")}</h4>${evidence || `<div class="line">${t("none")}</div>`}<h4>${t("History")}</h4>${history}</div>`;
+  row.querySelector('.slot').innerHTML = `<div class="detail">${d.applies ? `<h4>${t("Of use when")}</h4><div class="line">${esc(d.applies === '每次' ? tr('Every session (in the brief)', '每次（进简报）') : d.applies)}</div>` : ''}${aliases.length ? `<h4>${t("Aliases")}</h4><div class="line">${esc(aliases.join('、'))}</div>` : ''}${reports ? `<h4>${t("Reports from agents")}</h4>${reports}` : ''}<h4>${t("Evidence")}</h4>${evidence || `<div class="line">${t("none")}</div>`}<h4>${t("History")}</h4>${history}</div>`;
 }
 
 function fillSettings() {

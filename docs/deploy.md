@@ -49,7 +49,7 @@ python3 app.py
 1. **Code agent 命令**：点“使用 Codex”或“使用 Claude”填入预设命令，然后保存。保存前先在终端里确认这个命令能用，比如运行 `codex login status`，或者 `claude -p "hi"`。
 2. **来源**：在“来源”页确认要采集的目录，路径不同的话改掉，不用的关掉。
 3. **自动更新**：要不要每次扫描后自动更新记忆。开启后会持续消耗 agent 额度。
-4. **说明文件**：`config.json` 里的 `instruction_files` 默认包含 `/etc/claude-code/CLAUDE.md`，这是 cc-portable 容器里才有的文件，在别的机器上不存在会自动跳过。如果这台机器有自己的全局说明文件，可以加进去。
+4. **说明文件**：`config.json` 里的 `instruction_files` 默认包含 `/etc/claude-code/CLAUDE.md`，这是 cc-portable 容器里才有的文件，在别的机器上不存在会自动跳过。如果这台机器有自己的全局说明文件，可以加进去。只交给某个项目的 agent 的说明（比如插件给它的 agent 的说明和规矩，不叫 CLAUDE.md / AGENTS.md）写成 `{"path": "~/.paseo/plugin-data/always-on/rules.md", "project": "always-on"}`，这样复述它的记忆不会被记下。路径要是 hub 进程看得到的路径。
 
 然后点“立即扫描”，再点“更新记忆”。
 

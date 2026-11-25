@@ -67,6 +67,17 @@ def clean_aliases(raw) -> list[str]:
     return list(dict.fromkeys(a for a in out if a))[:8]
 
 
+# `applies`: when a memory is of use. ALWAYS for what every session should know whatever its task
+# (language, time zone, what the current project is); otherwise the situation, e.g. "操作小红书 App 时".
+# Only ALWAYS memories go into the session brief; the rest come when a message matches them, or by search.
+ALWAYS = "每次"
+
+
+def clean_applies(raw) -> str:
+    text = clean(raw, 120)
+    return ALWAYS if text.strip("。. ").lower() in (ALWAYS, "总是", "始终", "always", "每次都要", "每个会话") else text
+
+
 def aliases_of(m) -> list[str]:
     try:
         return json.loads(dict(m).get("aliases") or "[]")
@@ -221,6 +232,7 @@ def modify(c, target, op, change: dict, evidence, origin, actor, batch_id) -> st
                       last_confirmed_at=latest(target["last_confirmed_at"], observed),
                       certainty=change.get("certainty") or target["certainty"],
                       aliases=json.dumps(change.get("aliases") or aliases_of(target), ensure_ascii=False),
+                      applies=change.get("applies") or target["applies"],
                       origin="explicit" if "explicit" in (origin, target["origin"]) else "inferred")
         mid = target["id"]
     elif op == "supersede":
@@ -228,7 +240,8 @@ def modify(c, target, op, change: dict, evidence, origin, actor, batch_id) -> st
         mid = create_memory(c, actor, "supersede", batch_id, note=joined(f"取代「{target['title']}」", reason),
                             kind=change.get("kind") or target["kind"], scope=target["scope"], title=title, content=change["content"],
                             origin=origin, certainty=change.get("certainty"), supersedes=target["id"], last_confirmed_at=observed,
-                            aliases=json.dumps(change.get("aliases") or aliases_of(target), ensure_ascii=False))
+                            aliases=json.dumps(change.get("aliases") or aliases_of(target), ensure_ascii=False),
+                            applies=change.get("applies") or target["applies"])
         update_memory(c, target["id"], actor, "supersede", batch_id, note=joined(f"被「{title}」取代", reason),
                       status="superseded", superseded_by=mid)
     else:  # retire
@@ -294,6 +307,8 @@ def apply_one(c, cfg, op, inputs, mem_aliases, batch_id, stats):
         change["certainty"] = op["certainty"]
     if clean_aliases(op.get("aliases")):
         change["aliases"] = clean_aliases(op.get("aliases"))
+    if clean_applies(op.get("when")):
+        change["applies"] = clean_applies(op.get("when"))
 
     if name == "add":
         if not change["content"]:
@@ -311,7 +326,7 @@ def apply_one(c, cfg, op, inputs, mem_aliases, batch_id, stats):
             name = "confirm" if target else name
         if not target:
             mid = create_memory(c, "model", "add", batch_id, kind=kind, scope=scope, title=change["title"], content=change["content"],
-                                aliases=json.dumps(change.get("aliases") or [], ensure_ascii=False),
+                                aliases=json.dumps(change.get("aliases") or [], ensure_ascii=False), applies=change.get("applies"),
                                 origin=origin, certainty=change.get("certainty"), last_confirmed_at=latest(*(e["observed_at"] for e in evidence)))
             for e in evidence:
                 add_evidence(c, mid, e, "add", batch_id)
@@ -352,7 +367,7 @@ def apply_review(c, cfg, ops, inputs: dict, mem_aliases: dict, batch_id) -> dict
     """Apply a review of existing memories. keep leaves a memory as it is; revise may fix kind,
     title or certainty without evidence, but new content needs evidence; retire needs a reason.
     Every memory shown counts as reviewed, whatever the model said about it."""
-    stats = {"kept": 0, "revise": 0, "retire": 0, "proposals": 0, "aliases": 0, "rejected": []}
+    stats = {"kept": 0, "revise": 0, "retire": 0, "proposals": 0, "aliases": 0, "rejected": []}  # "aliases" also counts `when` filled in
     run_ops(stats, ops, lambda op: review_one(c, cfg, op, inputs, mem_aliases, batch_id, stats))
     now = now_iso()
     for mid in mem_aliases.values():
@@ -382,6 +397,9 @@ def review_one(c, cfg, op, inputs, mem_aliases, batch_id, stats):
     aliases = clean_aliases(op.get("aliases"))
     if aliases:
         change["aliases"] = aliases
+    applies = clean_applies(op.get("when"))
+    if applies:
+        change["applies"] = applies
     if name == "retire":
         if not change["reason"]:
             raise Rejected("retire 需要说明理由")
@@ -392,10 +410,14 @@ def review_one(c, cfg, op, inputs, mem_aliases, batch_id, stats):
         if touches_content and not evidence:
             raise Rejected("修改内容需要引用输入作为证据")
         if not touches_content and all(change.get(k) in (None, target[k]) for k in ("title", "kind", "certainty")):
+            tags = {}
             if aliases and aliases != aliases_of(target):
-                # Other names for the same thing change nothing it says, so even protected memories take them.
-                update_memory(c, target["id"], "model", "aliases", batch_id, note=change["reason"],
-                              aliases=json.dumps(aliases, ensure_ascii=False))
+                tags["aliases"] = json.dumps(aliases, ensure_ascii=False)
+            if applies and applies != (target["applies"] or ""):
+                tags["applies"] = applies
+            if tags:
+                # Other names for it, and when it is of use, change nothing it says, so even protected memories take them.
+                update_memory(c, target["id"], "model", "aliases", batch_id, note=change["reason"], **tags)
                 stats["aliases"] += 1
             else:
                 stats["kept"] += 1
@@ -434,7 +456,7 @@ def apply_merges(c, scope, merges, mem_aliases: dict, batch_id) -> dict:
                 raise Rejected("缺少合并后的内容")
             title = clean(g.get("title"), 120) or rows[0]["title"]
             new = create_memory(c, "model", "merge", batch_id, note=joined(f"由 {len(rows)} 条合并", reason), kind=rows[0]["kind"], scope=scope,
-                                title=title, content=content,
+                                title=title, content=content, applies=next((r["applies"] for r in rows if r["applies"]), None),
                                 origin="explicit" if any(r["origin"] == "explicit" for r in rows) else "inferred",
                                 created_at=min(r["created_at"] for r in rows),
                                 last_confirmed_at=latest(*(r["last_confirmed_at"] for r in rows)))
@@ -467,14 +489,46 @@ def enforce_caps(c, cfg, batch_id=None) -> int:
 
 # ---- lifecycle -------------------------------------------------------------------------
 
+USED_OPS = ("prompt", "search", "show")  # an agent was given it because of what it was doing; a brief gives everything
+UNTAGGED_ALWAYS = ("user", "works")       # memories with no `applies` yet count as of use every session by kind
+
+
+def every_session(m) -> bool:
+    """Of use whatever the task: it goes into every brief, so being shown says nothing about being needed."""
+    if m["pinned"]:
+        return True
+    return m["applies"] == ALWAYS if m["applies"] else m["kind"] in UNTAGGED_ALWAYS
+
+
+def last_used(c, m) -> str:
+    """When it was last confirmed by a session or handed to an agent for what it was doing. Memories of
+    use every session go by confirmation only."""
+    at = m["last_confirmed_at"] or m["created_at"] or ""
+    if not every_session(m):
+        used = c.execute(f"SELECT MAX(at) FROM recalls WHERE memory_id=? AND op IN ({','.join('?' * len(USED_OPS))})",
+                         (m["id"], *USED_OPS)).fetchone()[0]
+        at = max(at, used or "")
+    return at
+
+
+def revive(c, mid):
+    """An agent opened a stale memory on purpose: it is still of use."""
+    m = get(c, mid)
+    if m and m["status"] == "stale":
+        update_memory(c, mid, "system", "revive", None, note="agent 展开了它", status="active")
+
+
 def run_lifecycle(c, cfg, now=None) -> dict:
-    """active → stale → archived by policy; archived-like statuses are purged after purge_after_days."""
+    """active → stale → archived by policy; archived-like statuses are purged after purge_after_days.
+    The clock is use, not age: confirmed by a later session, or given to an agent by message, search or show
+    (see last_used). Stale memories leave the brief and the per-message additions but can still be searched."""
     now = now or now_iso()
     stats = {"stale": 0, "archived": 0, "purged": 0}
     for m in c.execute("SELECT * FROM memories WHERE status IN ('active','stale') AND pinned=0").fetchall():
         pol = policy(cfg, m["kind"])
-        if m["status"] == "active" and days_between(m["last_confirmed_at"] or m["created_at"], now) > pol["stale_after_days"]:
-            update_memory(c, m["id"], "system", "stale", None, note=f"{pol['stale_after_days']} 天未确认", at=now, status="stale")
+        if m["status"] == "active" and days_between(last_used(c, m), now) > pol["stale_after_days"]:
+            note = f"{pol['stale_after_days']} 天未确认" + ("" if every_session(m) else "，也没被用到")
+            update_memory(c, m["id"], "system", "stale", None, note=note, at=now, status="stale")
             stats["stale"] += 1
         elif m["status"] == "stale" and days_between(m["status_changed_at"], now) > pol["archive_after_days"]:
             update_memory(c, m["id"], "system", "archive", None, note=f"过期 {pol['archive_after_days']} 天", at=now, status="archived")
