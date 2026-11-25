@@ -6,6 +6,7 @@ import os
 import re
 import shlex
 import subprocess
+import tempfile
 
 from adapters import clip
 from store import AGENT_WORKDIR
@@ -46,10 +47,15 @@ def run_agent(command: str, prompt: str, timeout: int) -> dict:
     # Agent diagnostics can end mid-character (for example when a CLI truncates its
     # prompt echo). Decode stderr separately so it cannot hide the actual exit error
     # or discard an otherwise valid JSON answer on stdout.
-    proc = subprocess.run(shlex.split(command), input=prompt.encode("utf-8"), capture_output=True, timeout=timeout, cwd=AGENT_WORKDIR,
-                          env={**os.environ, "AMH_RECALL": "off"})
+    # stderr goes to a file, not a pipe: codex echoes the whole prompt there, and once a pipe is full its
+    # non-blocking write fails with EAGAIN and it panics ("failed printing to stderr", os error 11).
+    with tempfile.TemporaryFile() as err:
+        proc = subprocess.run(shlex.split(command), input=prompt.encode("utf-8"), stdout=subprocess.PIPE, stderr=err, timeout=timeout,
+                              cwd=AGENT_WORKDIR, env={**os.environ, "AMH_RECALL": "off"})
+        err.seek(0)
+        stderr = err.read()
     if proc.returncode:
-        detail = (proc.stderr or proc.stdout).decode("utf-8", errors="replace").strip()[-2000:]
+        detail = (stderr or proc.stdout).decode("utf-8", errors="replace").strip()[-2000:]
         raise RuntimeError(f"code agent exit {proc.returncode}: {detail}" if detail else f"code agent exit {proc.returncode}")
     try:
         out = proc.stdout.decode("utf-8")
