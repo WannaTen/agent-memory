@@ -142,7 +142,7 @@ def brief(c, cfg, project="", cli="amh") -> tuple[str, list[str]]:
                           GROUP BY scope ORDER BY MAX(last_confirmed_at) DESC""", ("project:" + project,)).fetchall()
     if not full and not index and not others and not situational:
         return "", []
-    out = [(f"当前项目：{project}。" if project else "") + f"需要更多时用 `{cli} search 关键词` 查找，它也会搜以前的会话（做过什么、当时怎么解决的）；`{cli} show <编号>` 看全文和来源。"]
+    out = [(f"当前项目：{project}。" if project else "") + f"动环境或服务、失败原因不明、用户提到以前的事时，先用 `{cli} search 关键词` 查，它也会搜以前的会话（做过什么、当时怎么解决的）；`{cli} show <编号>` 看全文和来源。"]
     for kind, label in SECTIONS:
         group = [line(m) for m in full if (m["kind"] if m["kind"] in KIND_WEIGHT else "default") == kind]
         if group:
