@@ -9,19 +9,22 @@ they do not decide what memory should keep or spend quota testing it.
   python3 manage.py case rm 编号
   python3 manage.py replay [--case 编号 …] [--instructions 文本 | --instructions-file 文件]
   python3 manage.py aliases          give aliases and `when` to memories missing them (one model call; reviews do it too)
-  python3 manage.py review SCOPE     review one scope now, e.g. project:always-on after adding its instruction files
+  python3 manage.py review SCOPE     review one scope now, e.g. project:research after adding its instruction files
 
 AMH_DATA selects the data directory, as for app.py.
 """
 from __future__ import annotations
 
 import argparse
+import json
+import sqlite3
 import sys
 from pathlib import Path
 
 import pipeline
 import replay
-from store import config, conn
+import quality
+from store import CFG, DB, config, conn, normalize
 
 
 def main(argv=None) -> int:
@@ -40,7 +43,27 @@ def main(argv=None) -> int:
     sub.add_parser("aliases", help="给缺别名或缺用途的记忆补上（调用一次模型）")
     s = sub.add_parser("review", help="立刻复查一个范围的记忆，不管是否到期（调用模型）")
     s.add_argument("scope", help="global 或 project:<名字>")
+    check = sub.add_parser("evaluate", help="只读运行本地 JSON 召回评测，不调用模型")
+    check.add_argument("file", type=Path)
+    sub.add_parser("duplicates", help="只读列出可能跨项目重复的记忆编号")
     args = p.parse_args(argv)
+    if args.cmd in ("evaluate", "duplicates"):
+        db = sqlite3.connect(DB.resolve().as_uri() + "?mode=ro", uri=True)
+        db.row_factory = sqlite3.Row
+        try:
+            if args.cmd == "duplicates":
+                for score, a, b in quality.duplicates(db):
+                    print(f"{score:.2f} {a} {b}")
+                return 0
+            cfg = normalize(json.loads(CFG.read_text()) if CFG.exists() else {})
+            results = quality.evaluate(db, cfg, json.loads(args.file.read_text(encoding="utf-8")))
+            for row in results:
+                print(json.dumps(row))
+            passed = sum(not row["failed"] for row in results)
+            print(f"{passed}/{len(results)}")
+            return int(passed != len(results))
+        finally:
+            db.close()
     if args.cmd == "aliases":
         print(pipeline.alias_step(config()))
         return 0

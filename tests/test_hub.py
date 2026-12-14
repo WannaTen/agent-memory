@@ -12,8 +12,10 @@ from unittest.mock import patch
 from pathlib import Path
 
 TMP = Path(tempfile.mkdtemp(prefix="amh-test-"))
-os.environ["AMH_DATA"] = str(TMP / "data")
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from tests._sandbox import reset_data
 
 import adapters  # noqa: E402
 import app  # noqa: E402
@@ -32,7 +34,7 @@ def claude(type_, content, **extra):
 
 class Base(unittest.TestCase):
     def setUp(self):
-        shutil.rmtree(store.DATA, ignore_errors=True)
+        reset_data()
         self.src = TMP / self.id().rsplit(".", 1)[1]
         shutil.rmtree(self.src, ignore_errors=True)
         self.src.mkdir(parents=True)
@@ -264,13 +266,79 @@ class RequestGuardTest(Base):
         self.assertEqual(self.request("POST", "/api/config", "{}", Content_Type="application/json", Origin=same), 200)
         self.assertEqual(self.request("POST", "/api/config", "{}", Content_Type="application/json; charset=utf-8"), 200)  # curl, no Origin
 
+    @patch.object(app, "EXTRA_HOSTS", {"hub.example.org"})
     def test_configured_hosts(self):
-        app.EXTRA_HOSTS.add(".ts.net")
-        try:
-            self.assertEqual(self.request("GET", "/api/status", Host="mac.tail1.ts.net"), 200)
-            self.assertEqual(self.request("POST", "/api/config", "{}", Content_Type="application/json", Origin="https://mac.tail1.ts.net"), 200)
-        finally:
-            app.EXTRA_HOSTS.discard(".ts.net")
+        self.assertEqual(self.request("GET", "/api/status", Host="other.example.org"), 403)
+        self.assertEqual(self.request("GET", "/api/status", Host="hub.example.org"), 403)
+        with patch.object(app, "TOKEN", "demo"):
+            auth = {"Host": "hub.example.org", "Authorization": "Basic YW1oOmRlbW8="}
+            self.assertEqual(self.request("GET", "/api/status", **auth), 200)
+            self.assertEqual(self.request("POST", "/api/config", "{}", Content_Type="application/json", **auth), 403)
+        self.assertEqual(self.request("POST", "/api/config", "{}", Host="hub.example.org",
+                                      Content_Type="application/json", Origin="https://hub.example.org"), 403)
+        self.assertEqual(self.request("POST", "/api/config", "{}", Content_Type="application/json",
+                                      Origin="https://hub.example.org"), 403)
+
+    @patch.object(app, "TOKEN", "demo")
+    def test_login_required(self):
+        for route in ("/", "/api/status", "/api/config"):
+            self.assertEqual(self.request("GET", route), 401)
+            self.assertEqual(self.request("GET", route, Authorization="Basic invalid"), 401)
+        self.assertEqual(self.request("POST", "/api/run", "{}", Content_Type="application/json"), 401)
+        self.assertEqual(self.request("GET", "/api/status", Authorization="Basic YW1oOmRlbW8="), 200)
+
+    @patch.object(app, "LOCAL_FORWARDER", None)
+    def test_remote_denied_without_token(self):
+        handler = object.__new__(app.Handler)
+        handler.path = "/api/status"
+        handler.client_address = ("192.0.2.1", 1234)
+        with patch.object(handler, "reply") as reply:
+            self.assertFalse(handler.authorized())
+            self.assertEqual(reply.call_args.args[1], 403)
+
+    @patch.object(app, "TOKEN", "demo")
+    @patch.dict(os.environ, AMH_DESKTOP="1")
+    def test_desktop_requires_token_and_local_host(self):
+        headers = {"Content_Type": "application/json"}
+        self.assertEqual(self.request("POST", "/api/config", "{}", **headers), 401)
+        headers["Authorization"] = "Basic YW1oOmRlbW8="
+        self.assertEqual(self.request("POST", "/api/config", "{}", Host="192.0.2.1", **headers), 403)
+        with patch.object(app.Handler, "local_request", return_value=False):
+            self.assertEqual(self.request("POST", "/api/config", "{}", **headers), 200)
+            self.assertEqual(self.request("POST", "/api/config", "{}", X_Forwarded_For="192.0.2.1", **headers), 403)
+
+    @patch.object(app, "LOCAL_FORWARDER", app.ipaddress.ip_address("192.0.2.1"))
+    def test_published_loopback_port(self):
+        handler = object.__new__(app.Handler)
+        handler.headers = {"Host": "127.0.0.1:4000"}
+        handler.client_address = ("192.0.2.1", 1234)
+        self.assertTrue(handler.authorized())
+        handler.headers["Host"] = "hub.example.org"
+        self.assertFalse(handler.local_request())
+        handler.headers = {"Host": "localhost:4000", "X-Forwarded-For": "192.0.2.5"}
+        self.assertFalse(handler.local_request())
+        handler.headers = {"Host": "localhost:4000"}
+        handler.client_address = ("192.0.2.2", 1234)
+        self.assertFalse(handler.local_request())
+
+    def test_reset_rejects_external_path(self):
+        marker = self.src / "keep"
+        marker.touch()
+        with patch.object(store, "DATA", self.src), self.assertRaises(RuntimeError):
+            reset_data()
+        self.assertTrue(marker.exists())
+
+    def test_opt_in_generic_sources(self):
+        cfg = store.config()
+        self.assertFalse(any(s["enabled"] for s in cfg["sources"].values()))
+        self.assertFalse(cfg["instruction_files"])
+        self.assertFalse(cfg["auto_memory"])
+        store.update_config({"sources": {"demo": {"enabled": True, "kind": "jsonl",
+                                                    "path": str(store.ROOT / "examples/sessions")}}})
+        store.scan()
+        with store.conn() as db:
+            self.assertEqual({r[0] for r in db.execute("SELECT id FROM sessions")}, {"demo:research", "demo:tutor"})
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM events").fetchone()[0], 6)
 
 
 if __name__ == "__main__":

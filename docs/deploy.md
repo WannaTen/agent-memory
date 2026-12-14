@@ -7,21 +7,12 @@ Memory Hub 只读**它所在机器**上的 agent 会话目录，所以要收集�
 | 需要 | 说明 |
 |---|---|
 | Python 3.9 及以上 | 只用标准库，不用装任何依赖。macOS 自带的 `python3` 就可以（第一次用会提示安装 Xcode 命令行工具） |
-| 本机有 agent 会话 | 默认读取 `~/.claude/projects`、`~/.codex/sessions`、`~/.factory/sessions`、Devin CLI 的数据库，不存在的目录会跳过 |
-| 一个已登录的 code agent CLI | `claude` 或 `codex`，用来写摘要、更新记忆。只采集、不更新记忆的话可以不装 |
+| 会话来源 | 可选任意智能体导出的 JSONL / JSON，或使用内置适配器。全新安装需手动开启来源 |
+| 模型命令 | 生成摘要和长期记忆时需要。可接收标准输入并按提示输出 JSON 的命令即可 |
 
 ## 2. 获取代码
 
-仓库目前没有远程，任选一种：
-
-- 推到你的私有仓库，再在新机器上 `git clone`。
-- 直接复制项目目录，但**不要带上 `data/`**，那是本机的数据库和配置。
-
-```bash
-rsync -a --exclude data/ --exclude __pycache__/ agent-memory-hub/ 新机器:~/code/agent-memory-hub/
-```
-
-建议放在 `~/code` 这类普通目录下。在 macOS 上，放在“文稿”“桌面”下面时，后台运行会被系统隐私权限拦下。
+从可信来源获取源码，保留 `docs/memory-policy.md` 和 `quality.py`。不要复制其他用户的 `data/` 或环境变量文件。
 
 ## 3. 启动
 
@@ -38,22 +29,23 @@ python3 app.py
 | `HOST` | `127.0.0.1` | 只给本机用就保持默认；要从别的设备访问，改成 `0.0.0.0` |
 | `PORT` | `8765` | 端口 |
 | `AMH_DATA` | `./data` | 数据目录 |
-| `AMH_ALLOWED_HOSTS` | 空 | 用域名访问时把域名加进来，例如 `mac-mini.local,.ts.net`，开头带点表示所有子域名 |
+| `AMH_ALLOWED_HOSTS` | 空 | 逗号分隔的精确域名，例如 `hub.example.org`。不支持通配后缀 |
+| `AMH_TOKEN` | 空 | 随机生成的高强度管理密码。通过服务管理器安全注入，客户端也要配置 |
+| `AMH_LOCAL_FORWARDER` | 空 | 仅当 Docker 端口只发布到宿主回环地址时，可填容器实际看到的单个可信转发 IP。仍要求回环 Host，拒绝带 Forwarded 或 X-Forwarded-* 的本地豁免。设置密码后照常认证 |
 
-用 IP、`localhost` 或本机主机名访问不需要配置。请求只接受这几种地址，写操作必须是 JSON 并来自页面本身，这样可以防止你浏览器里的其他网页操作它。但这不是登录鉴权：监听 `0.0.0.0` 时，局域网里的其他设备可以直接调用接口，不要把端口暴露到公网。
+该转发 IP 将获得本机配置权限。确认没有不可信流量能共用此来源或将 Host 改写为 localhost。不要对公网、局域网或通用代理启用。Docker 网络重建后如地址变化需重新核验。
+
+**升级前检查**：未设置密码时，仅限回环连接且 Host 为 localhost 或回环 IP。旧的局域网、容器端口转发和 HTTPS 代理可能返回 403。设置密码后所有请求均需 HTTP Basic 认证，用户名为 `amh`，密码为 `AMH_TOKEN`。浏览器会弹出登录框。同步更新客户端脚本及 Hook 环境。检查依赖 HTTP 的健康检查。
+
+远程访问必须使用 HTTPS，在可信代理上终止 TLS，保留原始 Host，阻止外部直连后端。代理不得把外部请求改写为 localhost。仅在 Hub 本机通过回环地址修改配置，远程不能提交 `/api/config`。其他获授权的操作仍含读取、更新和删除记忆，仅向本人开放。
 
 ## 4. 第一次配置
 
 在页面的“设置”里：
 
-1. **Code agent 命令**：点“使用 Codex”或“使用 Claude”填入预设命令，然后保存。保存前先在终端里确认这个命令能用，比如运行 `codex login status`，或者 `claude -p "hi"`。
-2. **来源**：在“来源”页确认要采集的目录，路径不同的话改掉，不用的关掉。
-3. **自动更新**：要不要每次扫描后自动更新记忆。开启后会持续消耗 agent 额度。
-4. **说明文件**：`config.json` 里的 `instruction_files` 默认包含 `/etc/claude-code/CLAUDE.md`，这是 cc-portable 容器里才有的文件，在别的机器上不存在会自动跳过。如果这台机器有自己的全局说明文件，可以加进去。只交给某个项目的 agent 的说明（比如插件给它的 agent 的说明和规矩，不叫 CLAUDE.md / AGENTS.md）写成 `{"path": "~/.paseo/plugin-data/always-on/rules.md", "project": "always-on"}`，这样复述它的记忆不会被记下。路径要是 hub 进程看得到的路径。
-
-然后点“立即扫描”，再点“更新记忆”。
-
-最后让 agent 用上记忆：在 agent 运行的那个环境里执行一次 `python3 <项目目录>/amh.py install --url http://127.0.0.1:8765`（“调用”页上有现成的命令），新开的会话就会自动带上记忆。也可以先用 `npx skills` 装 skill，见 [skills/agent-memory/README.md](../skills/agent-memory/README.md)。Codex 还要在 `/hooks` 里信任一次。
+1. 在「来源」添加一个 JSONL 目录或启用所需适配器，然后立即扫描并核对会话。
+2. 需要生成摘要时，在「设置」填写模型命令。先手动更新，核对结果后再决定是否开启自动更新。模型可能产生费用。
+3. 全新安装的全局 `instruction_files` 为空。需要去重的说明文件可显式添加。已有来源和说明文件列表沿用原配置。
 
 ## 5. 常驻运行
 
@@ -128,9 +120,9 @@ journalctl --user -u agent-memory-hub -f
 
 启动命令前面的 `env` 不能省：控制台会在命令前加 `exec`，`exec PORT=8765 ...` 会把 `PORT=8765` 当成程序名。
 
-### 在 cc-portable 容器里
+### 容器部署
 
-参照本机的做法，在 cc-portable 目录下的 `compose.override.yaml` 里加一个 `memory-hub` 服务，然后在宿主上执行 `docker compose up -d memory-hub`。它和 dev 共用 HOME 卷，能读到所有会话，用的也是 dev 里已登录的 agent。容器里要监听 `0.0.0.0`，端口要在 4000–4099 范围内。各容器共用网络和 HOME，所以在 dev 容器里执行一次 `amh.py install --url http://127.0.0.1:4000`，所有容器里的 agent 都能用上。容器里的 skill 目录是宿主 `AGENT_SKILLS_DIR` 的只读挂载，skill 要在宿主上用 `npx skills add` 装进那个目录。
+只读挂载需要采集的目录，单独持久化 `AMH_DATA`，避免共享整个 HOME。需要跨容器访问时，配置管理密码和 HTTPS 代理。用精确域名访问并核验认证、健康检查和客户端召回。
 
 ## 6. 数据、迁移和升级
 
@@ -148,7 +140,7 @@ journalctl --user -u agent-memory-hub -f
 | 现象 | 处理 |
 |---|---|
 | 启动报端口被占用 | 换个 `PORT`，或用 `lsof -nP -i :8765` 看看是谁占着 |
-| 别的设备打不开 | 确认 `HOST=0.0.0.0`，并检查防火墙；用域名访问时，把域名加进 `AMH_ALLOWED_HOSTS` |
+| 别的设备打不开 | 检查管理密码、HTTPS 代理转发的 Host 和精确域名白名单 |
 | 页面提示 `host ... not allowed` | 同上，把这个域名加进 `AMH_ALLOWED_HOSTS` |
 | 更新记忆报找不到命令或退出码非 0 | 后台服务的 `PATH` 里没有这个 CLI，或者它没登录。先在终端里手动运行一次设置里的命令 |
 | 来源扫描出 0 个会话 | 来源路径不对，或者这台机器上的 agent 用了别的数据目录（比如设置了 `CLAUDE_CONFIG_DIR`） |

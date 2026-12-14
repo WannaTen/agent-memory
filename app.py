@@ -2,8 +2,11 @@
 """Agent Memory Hub: local web UI and API over the session index and memory store."""
 from __future__ import annotations
 
+import base64
+import hmac
 import ipaddress
 import json
+from model_api import target as model_target
 import os
 import socket
 import sys
@@ -16,6 +19,7 @@ import memory as mem
 import diagnose
 import forget
 import pipeline
+import onboarding
 import recall
 import recent_work
 import remember
@@ -23,13 +27,16 @@ from store import ROOT, config, conn, instruction_docs, scan, update_config
 
 WEB = ROOT / "web" / "index.html"
 
-# Extra host names the UI may be reached by, e.g. "mac-mini.local,.ts.net" (a leading dot matches subdomains).
+# Read once. Do not pass the admin credential to model or source subprocesses.
+TOKEN = os.environ.pop("AMH_TOKEN", "")
+_forwarder = os.getenv("AMH_LOCAL_FORWARDER", "").strip()
+LOCAL_FORWARDER = ipaddress.ip_address(_forwarder) if _forwarder else None
 EXTRA_HOSTS = {h.strip().lower() for h in os.getenv("AMH_ALLOWED_HOSTS", "").split(",") if h.strip()}
 OWN_HOSTS = {"localhost", socket.gethostname().lower(), socket.gethostname().lower().split(".")[0] + ".local"}
 
 
 def listed_host(name: str) -> bool:
-    return name in EXTRA_HOSTS or any(h.startswith(".") and name.endswith(h) for h in EXTRA_HOSTS)
+    return name in EXTRA_HOSTS
 
 
 def allowed_host(name: str) -> bool:
@@ -86,6 +93,7 @@ def status(c):
         "digests": [dict(r) for r in c.execute("""SELECT d.id, d.session_id, d.project, d.body, d.ts_end, s.title FROM digests d
                                                   LEFT JOIN sessions s ON s.id=d.session_id ORDER BY d.id DESC LIMIT 5""")],
         "config": cfg,
+        "api_base_set": bool(os.getenv("AMH_API_BASE")),
         "default_prompts": {stage: getattr(pipeline, stage.upper() + "_PROMPT")
                             for stage in ("digest", "consolidate", "review", "compact", "rollup")},
     }
@@ -121,10 +129,46 @@ class Handler(BaseHTTPRequestHandler):
     def reply(self, data, status_code=200, ctype="application/json"):
         b = json.dumps(data, ensure_ascii=False).encode() if ctype == "application/json" else data
         self.send_response(status_code)
+        self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Type", ctype + "; charset=utf-8")
         self.send_header("Content-Length", str(len(b)))
         self.end_headers()
         self.wfile.write(b)
+
+    def local_request(self):
+        peer = ipaddress.ip_address(self.client_address[0])
+        if not peer.is_loopback and peer != LOCAL_FORWARDER:
+            return False
+        if any(k.lower() == "forwarded" or k.lower().startswith("x-forwarded-") for k in self.headers):
+            return False
+        try:
+            host = urlsplit("//" + self.headers.get("Host", "")).hostname
+            return host == "localhost" or ipaddress.ip_address(host).is_loopback
+        except ValueError:
+            return False
+
+    def authorized(self):
+        if not TOKEN:
+            # Keep local hooks working even in a container bound to all interfaces.
+            if self.local_request():
+                return True
+            if self.path == "/" and "text/html" in self.headers.get("Accept", ""):
+                self.reply(b"<!doctype html><meta charset=utf-8><title>Agent Memory Hub</title>"
+                           b"<h1>Local access only</h1><p>For Docker, use the bundled compose.yaml "
+                           b"with AMH_TOKEN and open http://127.0.0.1:8765 on the host. "
+                           b"For remote access, configure HTTPS and AMH_TOKEN. See docs/deploy.md.</p>",
+                           403, "text/html")
+            else:
+                self.reply({"error": "Remote access requires AMH_TOKEN"}, 403)
+            return False
+        expected = b"Basic " + base64.b64encode(("amh:" + TOKEN).encode())
+        if hmac.compare_digest(self.headers.get("Authorization", "").encode(), expected):
+            return True
+        self.send_response(401)
+        self.send_header("WWW-Authenticate", 'Basic realm="Agent Memory Hub", charset="UTF-8"')
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+        return False
 
     def refused(self, write: bool) -> str | None:
         """Why a request from a browser page on another site must be refused, if it must.
@@ -140,7 +184,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.headers.get_content_type() != "application/json":
             return "expected application/json"
         origin = self.headers.get("Origin")
-        if origin is not None and urlsplit(origin).netloc != host and not listed_host(urlsplit(origin).hostname or ""):
+        if origin is not None and urlsplit(origin).netloc != host:
             return f"cross-origin request from {origin!r} refused"
         return None
 
@@ -149,6 +193,8 @@ class Handler(BaseHTTPRequestHandler):
         return data if isinstance(data, dict) else {}
 
     def do_GET(self):
+        if not self.authorized():
+            return
         if reason := self.refused(write=False):
             return self.reply({"error": reason}, 403)
         url = urlsplit(self.path)
@@ -167,6 +213,7 @@ class Handler(BaseHTTPRequestHandler):
             "/api/config": lambda: config(),
             "/api/agent-memory": lambda: with_conn(agent_memory),
             "/api/remember/status": lambda: with_conn(lambda c: remember.status(c, q.get("id") or 0)),
+            "/api/recall/activity": lambda: with_conn(recall.hook_activity),
             "/api/recalls": lambda: with_conn(lambda c: {"calls": recall.recent(c, min(500, int(q.get("limit") or 100))),
                                                          "projects": recall.projects(c), "amh": str(ROOT / "amh.py")}),
         }
@@ -185,10 +232,20 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply({"ok": False, "error": f"{type(e).__name__}: {e}"}, 400)
 
     def do_POST(self):
+        if not self.authorized():
+            return
         if reason := self.refused(write=True):
             return self.reply({"error": reason}, 403)
+        # Explicit opt-in for authenticated Docker desktop port publishing.
+        desktop = (TOKEN and os.getenv("AMH_DESKTOP") == "1"
+                   and self.headers.get("Host", "").split(":")[0] in ("localhost", "127.0.0.1")
+                   and not any(k.lower().startswith(("forwarded", "x-forwarded-")) for k in self.headers))
+        if self.path in ("/api/config", "/api/model/test", "/api/demo") and not (self.local_request() or desktop):
+            return self.reply({"error": "Edit configuration on the Hub via localhost"}, 403)
         body = self.body()
         routes = {
+            "/api/model/test": lambda: onboarding.try_model(config()),
+            "/api/demo": lambda: onboarding.try_model(config(), demo=True),
             "/api/run": lambda: scan(),
             "/api/reindex": lambda: scan(reindex=True),
             "/api/redigest": lambda: with_conn(lambda c: {"ok": False, "error": "记忆流水线正在运行"} if pipeline.JOB["running"]
@@ -222,7 +279,7 @@ def scan_loop():
         try:
             scan()
             cfg = config()
-            if cfg["auto_memory"] and cfg["memory_agent_command"].strip() and pipeline.has_pending_work(cfg, "auto"):
+            if cfg["auto_memory"] and model_target(cfg) and pipeline.has_pending_work(cfg, "auto"):
                 pipeline.run_pipeline("auto")
             else:
                 pipeline.lifecycle()
@@ -235,5 +292,7 @@ if __name__ == "__main__":
     conn().close()
     threading.Thread(target=scan_loop, daemon=True).start()
     host, port = os.getenv("HOST", "127.0.0.1"), int(os.getenv("PORT", "8765"))
+    if not TOKEN and host not in ("127.0.0.1", "localhost"):
+        print("AMH_TOKEN unset: local access only. Do not proxy this listener.", file=sys.stderr)
     print(f"Agent Memory Hub: http://{host}:{port}")
     ThreadingHTTPServer((host, port), Handler).serve_forever()

@@ -9,7 +9,7 @@ import paseo_sessions
 
 class PaseoSessionsTest(unittest.TestCase):
     def test_provider_and_native_session_keys(self):
-        uuid = "01a13b63-5bc7-7633-bb9e-a63b4a03c41c"
+        uuid = "00000000-0000-4000-8000-000000000001"
         for provider, native in (("claude", "-workspace/" + uuid), ("droid", "-workspace/" + uuid),
                                  ("codex", "2026/10/14/rollout-2026-10-14T10-08-54-" + uuid),
                                  ("codex", uuid)):

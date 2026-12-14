@@ -31,7 +31,7 @@ def forget(c, cfg, req: dict) -> dict:
     if not refs:
         raise ValueError("要忘掉哪条记忆？先用 amh search 找到编号")
     said = str(req.get("said") or "").strip()
-    event = remember.locate(c, said, str(req.get("cwd") or ""))
+    event = remember.locate(c, said, str(req.get("cwd") or ""), str(req.get("session") or ""))
     targets = [recall.find(c, r) for r in refs]
     note = f"用户在会话里要求忘掉：「{clip(said, 200)}」（{event['session_id']} 第 {event['seq']} 行）"
     lines, done, related = [], [], {}
@@ -44,10 +44,10 @@ def forget(c, cfg, req: dict) -> dict:
         lines.append(f"已忘掉 ‹{m['id'][:8]}›「{m['title']}」" + ("（它原本是固定的）" if m["pinned"] else ""))
         for r in same_source(c, m):
             related.setdefault(r["id"], r)
-    recall.log(c, "forget", done, req.get("agent"), "", event["project"], said)
+    recall.log(c, "forget", done, req.get("agent"), req.get("session"), event["project"], said)
     related = [r for mid, r in related.items() if mid not in done]
     if done:
-        lines.append("它们不会再交给 agent，以后整理记忆时也会避开同类内容。删错了可以在“记忆”页的“已归档”里恢复。")
+        lines.append("已归档，退出记忆搜索和自动注入。历史会话摘要仍可查，整理时会参考最近的归档记录。删错了可以在“记忆”页的“已归档”里恢复。")
     if related:
         lines.append("这些记忆依据的是同一段原话，要不要一起忘掉，请问用户：")
         lines += [f"- ‹{r['id'][:8]}›「{r['title']}」" for r in related]

@@ -19,6 +19,8 @@ The hub's address comes from --url, then $AMH_URL, then what `amh install` saved
 from __future__ import annotations
 
 import argparse
+import base64
+import urllib.parse
 import json
 import os
 import shlex
@@ -99,6 +101,13 @@ class HubError(Exception):
 def request(url, path, body=None, timeout=10) -> dict:
     data = None if body is None else json.dumps(body).encode()
     req = urllib.request.Request(url + path, data=data, headers={"Content-Type": "application/json"} if data else {})
+    token = os.environ.get("AMH_TOKEN")
+    if token:
+        target = urllib.parse.urlsplit(url)
+        if target.scheme != "https" and target.hostname not in ("127.0.0.1", "localhost", "::1"):
+            raise HubError("远程使用 AMH_TOKEN 需要 HTTPS")
+        auth = base64.b64encode(("amh:" + token).encode()).decode()
+        req.add_unredirected_header("Authorization", "Basic " + auth)
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))  # the hub is local or on the LAN, never via a proxy
     try:
         with opener.open(req, timeout=timeout) as r:
@@ -113,7 +122,14 @@ def request(url, path, body=None, timeout=10) -> dict:
         raise HubError(f"连不上 Agent Memory Hub（{url}）：{e}。用 --url 或 AMH_URL 指定地址") from None
 
 
+def session_id():
+    return os.environ.get("AMH_SESSION_ID") or os.environ.get("CODEX_THREAD_ID") or os.environ.get("CLAUDE_SESSION_ID", "")
+
+
 def recall(args, op, **fields) -> dict:
+    # A manually requested brief must not reset the current hook context.
+    if op != "brief":
+        fields["session"] = session_id()
     return request(hub_url(args.url), "/api/recall", {"op": op, "agent": os.environ.get("AMH_AGENT", "cli"), "cli": cli_name(), **fields})
 
 
@@ -122,7 +138,7 @@ def recall(args, op, **fields) -> dict:
 def cmd_search(args):
     layers = ["memories"] if args.memories else ["sessions"] if args.sessions else ["memories", "sessions"]
     print(recall(args, "search", query=" ".join(args.query), project=args.project or "", cwd=os.getcwd(), kind=args.kind or "",
-                 limit=args.n, layers=layers)["text"])
+                 limit=args.n or (8 if args.full else 5), layers=layers, full=args.full)["text"])
 
 
 def cmd_show(args):
@@ -144,7 +160,7 @@ def cmd_trace(args):
 
 def cmd_remember(args):
     url = hub_url(args.url)
-    out = request(url, "/api/remember", {"content": " ".join(args.content), "said": args.said, "cwd": os.getcwd(),
+    out = request(url, "/api/remember", {"content": " ".join(args.content), "said": args.said, "cwd": os.getcwd(), "session": session_id(),
                                           "agent": os.environ.get("AMH_AGENT", "cli")}, timeout=60)
     print(out["text"])
     deadline = time.time() + max(0, args.wait)
@@ -158,7 +174,7 @@ def cmd_remember(args):
 
 
 def cmd_forget(args):
-    print(request(hub_url(args.url), "/api/forget", {"ids": args.ids, "said": args.said, "cwd": os.getcwd(),
+    print(request(hub_url(args.url), "/api/forget", {"ids": args.ids, "said": args.said, "cwd": os.getcwd(), "session": session_id(),
                                                        "agent": os.environ.get("AMH_AGENT", "cli")}, timeout=60)["text"])
 
 
@@ -347,9 +363,14 @@ def cmd_uninstall(args):
 
 def cmd_status(args):
     url = hub_url(args.url)
+    activity = None
     try:
         request(url, "/api/recalls?limit=1", timeout=5)
         print(f"hub：{url}（可以连接）")
+        try:
+            activity = request(url, "/api/recall/activity", timeout=5)
+        except HubError:
+            pass  # older hubs do not have this endpoint
     except HubError as e:
         print(f"hub：{e}")
     for name, t in targets().items():
@@ -357,11 +378,14 @@ def cmd_status(args):
         events = [e for e in EVENTS if any(is_ours(x) for x in hooks.get(e) or [])]
         skill = own_skill(t) if (own_skill(t) / "SKILL.md").exists() else shared_skill(name)
         print(f"{name}：hooks {'、'.join(events) or '无'}；skill {skill or '无'}")
+        if activity is not None:
+            last = activity.get(name, {})
+            print(f"  Hub 最近记录的简报请求 {last.get('brief', '无')}，消息命中 {last.get('prompt', '无')}")
 
 
 def main(argv=None):
     p = argparse.ArgumentParser(prog="amh", description="Agent Memory Hub 的命令行入口")
-    p.add_argument("--url", help="hub 地址，例如 http://127.0.0.1:4000")
+    p.add_argument("--url", help="hub 地址，例如 http://127.0.0.1:8765")
     common = argparse.ArgumentParser(add_help=False)  # --url also works after the command
     common.add_argument("--url", dest="sub_url", help=argparse.SUPPRESS)
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -370,7 +394,8 @@ def main(argv=None):
     s.add_argument("query", nargs="+")
     s.add_argument("--project")
     s.add_argument("--kind", help="只对记忆生效")
-    s.add_argument("-n", type=int, default=8, help="记忆最多几条")
+    s.add_argument("-n", type=int, help="记忆最多几条，默认 5 条")
+    s.add_argument("--full", action="store_true", help="返回完整记忆和更多会话片段")
     only = s.add_mutually_exclusive_group()
     only.add_argument("--memories", action="store_true", help="只搜记忆")
     only.add_argument("--sessions", action="store_true", help="只搜以前的会话")

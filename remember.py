@@ -10,11 +10,13 @@ and the user decides.
 from __future__ import annotations
 
 import json
+from model_api import target as model_target
 import threading
 
 import memory as mem
 import pipeline
-from adapters import clip, now_iso
+from paseo_sessions import session_key
+from adapters import clip, message_source, now_iso
 from store import config, conn, project_name, projects_touched, scan
 
 RECENT_DAYS = 2           # the user's words must be this recent
@@ -33,19 +35,26 @@ REMEMBER_RULE = """
 """
 
 
-def locate(c, said: str, cwd: str = ""):
-    """The newest recent user message containing said, preferring the session's project."""
+def locate(c, said: str, cwd: str = "", session: str = ""):
+    """Refresh before matching. Never borrow authorization from another session or project."""
     needle = mem.norm_text(said)
     if len(needle) < 4:
         raise ValueError("--said 太短：请逐字复制用户原话里有特点的一段")
+    scan()
     since = mem.iso_days_before(now_iso(), RECENT_DAYS)
-    rows = c.execute("""SELECT e.*, s.project FROM events e JOIN sessions s ON s.id=e.session_id
+    rows = c.execute("""SELECT e.*, s.project, s.source FROM events e JOIN sessions s ON s.id=e.session_id
                         WHERE e.role='user' AND e.kind='message' AND e.ts>=? ORDER BY e.ts DESC""", (since,)).fetchall()
-    hits = [r for r in rows if needle in mem.norm_text(r["body"])]
+    if session:
+        rows = [r for r in rows if session in (r["session_id"], session_key(r["source"], r["session_id"])[1])]
+    elif cwd:
+        here = project_name(cwd)
+        rows = [r for r in rows if r["project"] == here]
+    hits = [r for r in rows if message_source(r["body"]) == "user" and needle in mem.norm_text(r["body"])]
     if not hits:
         raise ValueError(f"在最近 {RECENT_DAYS} 天的用户消息里找不到「{clip(said, 60)}」。--said 要逐字复制用户说的话，不要改写")
-    here = project_name(cwd) if cwd else ""
-    return next((r for r in hits if r["project"] == here), hits[0])
+    if len({r["session_id"] for r in hits}) > 1:
+        raise ValueError("多个会话包含这段原话，请用更完整的 --said 或指定 AMH_SESSION_ID")
+    return hits[0]
 
 
 def submit(c, cfg, req: dict) -> dict:
@@ -53,10 +62,9 @@ def submit(c, cfg, req: dict) -> dict:
     said = str(req.get("said") or "").strip()
     if not content:
         raise ValueError("要记的内容不能为空")
-    if not cfg["memory_agent_command"].strip():
-        raise ValueError("hub 还没有配置 code agent 命令，没法整理记忆")
-    scan()  # the message was probably said moments ago
-    event = locate(c, said, str(req.get("cwd") or ""))
+    if not model_target(cfg):
+        raise ValueError("hub 还没有配置模型，没法整理记忆")
+    event = locate(c, said, str(req.get("cwd") or ""), str(req.get("session") or ""))
     rid = c.execute("""INSERT INTO remember_requests(at, agent, cwd, content, said, session_id, seq, status) VALUES(?,?,?,?,?,?,?,'pending')""",
                     (now_iso(), str(req.get("agent") or ""), str(req.get("cwd") or ""), content, clip(said, 1000),
                      event["session_id"], event["seq"])).lastrowid
@@ -109,15 +117,15 @@ def handle(c, cfg, r) -> dict:
     text = (f"agent 转述的要点：{r['content']}\n用户原话：「{clip(said_msg['body'] if said_msg else r['said'], 1500)}」\n\n当时的对话：\n{talk}")
     inputs = {"R1": {"source_kind": "session", "ref": s["id"], "from_seq": lo, "to_seq": hi, "text": text, "projects": projects,
                      "observed_at": c.execute("SELECT ts FROM events WHERE session_id=? AND seq=?", (s["id"], r["seq"])).fetchone()[0] or now_iso(),
-                     "user_text": pipeline.user_text(c, s["id"], lo, hi)}}
+                     **pipeline.message_context(c, s["id"], lo, hi)}}
     scopes = {"global"} | {f"project:{p}" for p in projects}
     mem_aliases, mem_text = pipeline.memory_context(c, cfg, sorted(scopes))
     head = f"### R1 · 用户要求记住 · {s['source']} · project={s['project'] or '-'}" + (f" · 涉及：{'、'.join(projects[1:])}" if len(projects) > 1 else "")
-    base, prompt = pipeline.consolidate_prompt(c, cfg, [head + "\n" + text], scopes, set(projects), mem_text)
+    base, prompt = pipeline.consolidate_prompt(c, cfg, [pipeline.source_rule(cfg, s["source"]) + head + "\n" + text], scopes, set(projects), mem_text)
     prompt += REMEMBER_RULE
 
     def work(bid):
-        result = pipeline.ask(c, bid, cfg["memory_agent_command"], prompt, cfg["memory_agent_timeout_seconds"])
+        result = pipeline.ask(c, bid, model_target(cfg), prompt, cfg["memory_agent_timeout_seconds"])
         ops = [o for o in result.get("ops") or [] if isinstance(o, dict)]
         declines = [o for o in ops if o.get("op") == "decline"]
         stats = mem.apply_ops(c, cfg, [o for o in ops if o.get("op") != "decline"], inputs, mem_aliases, bid)

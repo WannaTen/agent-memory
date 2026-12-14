@@ -13,6 +13,7 @@ once per few digests, so it only runs when asked.
 from __future__ import annotations
 
 import json
+from model_api import target as model_target
 
 import diagnose
 import pipeline
@@ -110,12 +111,12 @@ def run_replay(c, cfg, case_ids=None, instructions=None) -> dict:
         for i, (body, group) in enumerate(chunk):
             alias = f"D{i + 1}"
             aliases[alias] = group
-            blocks.append(f"### {alias} · {group[0]['header']}\n{body}")
+            blocks.append(pipeline.source_rule(cfg, group[0]["source"]) + f"### {alias} · {group[0]['header']}\n{body}")
             projects |= set(json.loads(group[0]["projects"] or "[]"))
         scopes = {"global"} | {f"project:{p}" for p in projects}
         base, prompt = pipeline.consolidate_prompt(c, cfg, blocks, scopes, projects, "（暂无）", instructions)
         version = pipeline.prompt_version(base)
-        output = run_agent(cfg["memory_agent_command"], prompt, cfg["memory_agent_timeout_seconds"])
+        output = run_agent(model_target(cfg), prompt, cfg["memory_agent_timeout_seconds"])
         outputs.append(output)
         ops = [o for o in output.get("ops") or [] if isinstance(o, dict)]
         for alias, group in aliases.items():

@@ -3,7 +3,7 @@
 An adapter turns one raw record into (meta, events). meta may carry cwd / title; each
 event is (kind, role, body) with kind in message / tool_call / tool_error.
 
-Trimming happens here, before anything is stored, because most of a coding session is
+Trimming happens here, before anything is stored, because parts of an agent session are
 noise for memory purposes:
 - tool outputs, reasoning/thinking, injected instructions and bookkeeping records are dropped;
 - tool calls shrink to a one-line stub such as "Bash: npm test";
@@ -110,6 +110,18 @@ def flatten(x) -> str:
     if isinstance(x, dict):
         return flatten(x.get("text") or x.get("content"))
     return str(x)
+
+
+def message_source(body: str) -> str:
+    """Some providers deliver plugin context and relays in the user role."""
+    text = (body or "").lstrip()
+    if text.startswith(("<paseo-system", "【定时醒来", "【醒来", "【说明更新")):
+        return "automation"
+    if re.match(r"【说明】\s*你是用户的常驻", text):
+        return "instruction"
+    if re.match(r"[（(](?:这是用户的常驻 agent|这条是[^）)]*自动发的)", text):
+        return "relay"
+    return "user"
 
 
 def clean_user_text(s: str) -> str:

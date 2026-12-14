@@ -1,0 +1,36 @@
+name: Tests
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and check a fresh desktop install
+        run: |
+          export AMH_TOKEN="$(openssl rand -hex 32)"
+          trap 'docker compose down -v' EXIT
+          docker compose up -d --build --wait --wait-timeout 90
+          url=http://127.0.0.1:8765
+          test "$(curl -s -o /dev/null -w '%{http_code}' "$url/")" = 401
+          curl -fsS -u "amh:$AMH_TOKEN" "$url/api/status" > /dev/null
+          curl -fsS -u "amh:$AMH_TOKEN" -H 'Content-Type: application/json' -d '{"auto_memory":false}' "$url/api/config" > /dev/null
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python: ['3.11', '3.12', '3.13']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -c "import app, manage"
+      - run: python -m unittest discover -s tests
+      - name: Verify standalone test isolation
+        run: |
+          export AMH_DATA="$(mktemp -d)"
+          touch "$AMH_DATA/keep"
+          python -m unittest tests.test_memory.CoreTest tests.test_recall.RecallTest
+          test -f "$AMH_DATA/keep"

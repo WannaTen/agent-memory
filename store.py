@@ -43,7 +43,6 @@ KIND_POLICIES = {
 # Instruction files agents already read; what they say is not recorded again. An entry is a path (read by
 # every agent) or {"path": ..., "project": ...} for files only the sessions of one project get, such as the
 # instructions and rules a plugin hands its agent instead of a CLAUDE.md.
-INSTRUCTION_FILES = ["~/.claude/CLAUDE.md", "~/.codex/AGENTS.md", "/etc/claude-code/CLAUDE.md"]
 PROJECT_INSTRUCTION_FILES = ("CLAUDE.md", "CLAUDE.local.md", "AGENTS.md")
 
 # Thresholds of the memory pipeline; see docs/memory-design.md.
@@ -68,6 +67,8 @@ RECALL_DEFAULT = {
     "enabled": True,
     "brief_chars": 2400,        # session start: memories shown in full, within this many characters
     "index_chars": 800,         # ... then titles only
+    "brief_total_chars": 3800,  # includes wrapper, headings and project list
+    "prompt_chars": 1400,       # includes wrapper and ids
     "prompt_hits": 3,           # per user message: at most this many more memories that match it
     "prompt_min_score": 6,      # ... and only when they match this well
 }
@@ -81,6 +82,10 @@ DEFAULT = {
     "auto_memory": False,
     "digest_agent_command": "",  # cheaper model for session digests; empty = memory_agent_command
     "memory_agent_command": "",
+    "model_provider": "cli",
+    "api_model": "",
+    "memory_rules": "",
+    "source_rules": {},
     "digest_instructions": "",
     "consolidate_instructions": "",
     "compact_instructions": "",
@@ -92,14 +97,14 @@ DEFAULT = {
     "pipeline": dict(PIPELINE_DEFAULT),
     "recall": dict(RECALL_DEFAULT),
     "memory_policies": {"default": dict(POLICY_DEFAULT), **{k: {**POLICY_DEFAULT, **v} for k, v in KIND_POLICIES.items()}},
-    "instruction_files": list(INSTRUCTION_FILES),
+    "instruction_files": [],
     "sources": {
-        "codex": {"kind": "codex", "enabled": True, "path": "~/.codex/sessions"},
-        "claude": {"kind": "claude", "enabled": True, "path": "~/.claude/projects"},
-        "droid": {"kind": "droid", "enabled": True, "path": "~/.factory/sessions"},
-        "devin": {"kind": "devin", "enabled": True, "path": "~/.local/share/devin/cli/sessions.db"},
-        "claude-memory": {"kind": "claude-memory", "enabled": True, "path": "~/.claude/projects"},
-        "codex-memory": {"kind": "codex-memory", "enabled": True, "path": "~/.codex/memories"},
+        "codex": {"kind": "codex", "enabled": False, "path": "~/.codex/sessions"},
+        "claude": {"kind": "claude", "enabled": False, "path": "~/.claude/projects"},
+        "droid": {"kind": "droid", "enabled": False, "path": "~/.factory/sessions"},
+        "devin": {"kind": "devin", "enabled": False, "path": "~/.local/share/devin/cli/sessions.db"},
+        "claude-memory": {"kind": "claude-memory", "enabled": False, "path": "~/.claude/projects"},
+        "codex-memory": {"kind": "codex-memory", "enabled": False, "path": "~/.codex/memories"},
     },
 }
 
@@ -122,7 +127,7 @@ CREATE TABLE IF NOT EXISTS imports(id TEXT PRIMARY KEY, source TEXT, path TEXT, 
   hash TEXT, updated_at TEXT, consumed_hash TEXT, removed_at TEXT);
 CREATE TABLE IF NOT EXISTS memories(id TEXT PRIMARY KEY, kind TEXT, scope TEXT, title TEXT, content TEXT, status TEXT, origin TEXT,
   pinned INTEGER DEFAULT 0, user_edited INTEGER DEFAULT 0, created_at TEXT, updated_at TEXT, last_confirmed_at TEXT, status_changed_at TEXT,
-  supersedes TEXT, superseded_by TEXT, merged_into TEXT, certainty TEXT, reviewed_at TEXT, aliases TEXT, applies TEXT);
+  supersedes TEXT, superseded_by TEXT, merged_into TEXT, certainty TEXT, reviewed_at TEXT, aliases TEXT, applies TEXT, topic TEXT, also_projects TEXT);
 CREATE TABLE IF NOT EXISTS evidence(id INTEGER PRIMARY KEY AUTOINCREMENT, memory_id TEXT, source_kind TEXT, ref TEXT, from_seq INTEGER,
   to_seq INTEGER, quote TEXT, verified INTEGER, observed_at TEXT, op TEXT, batch_id INTEGER, created_at TEXT, UNIQUE(memory_id, ref));
 CREATE TABLE IF NOT EXISTS memory_versions(id INTEGER PRIMARY KEY AUTOINCREMENT, memory_id TEXT, op TEXT, actor TEXT, batch_id INTEGER,
@@ -178,6 +183,11 @@ def normalize(raw: dict) -> dict:
     for k in ("memory_agent_command", "digest_agent_command", "digest_instructions",
               "consolidate_instructions", "compact_instructions", "rollup_instructions", "review_instructions"):
         cfg[k] = str(cfg[k] or "")
+    cfg["model_provider"] = "api" if raw.get("model_provider") == "api" else "cli"
+    cfg["api_model"] = str(raw.get("api_model") or "").strip()
+    cfg["memory_rules"] = str(raw.get("memory_rules") or "").strip()
+    rules = raw.get("source_rules")
+    cfg["source_rules"] = {k: v.strip() for k, v in rules.items() if isinstance(v, str) and v.strip()} if isinstance(rules, dict) else {}
     cfg["auto_memory"] = bool(cfg["auto_memory"])
     for k, lo in INT_SETTINGS:
         cfg[k] = _int(cfg[k], DEFAULT[k], lo)
@@ -194,7 +204,7 @@ def normalize(raw: dict) -> dict:
     for k, v in KIND_POLICIES.items():  # built-in kinds always exist; their values can be changed
         cfg["memory_policies"].setdefault(k, {**POLICY_DEFAULT, **v})
     files = raw.get("instruction_files")
-    cfg["instruction_files"] = [f for f in (clean_instruction_file(x) for x in files) if f] if isinstance(files, list) else list(INSTRUCTION_FILES)
+    cfg["instruction_files"] = [f for f in (clean_instruction_file(x) for x in files) if f] if isinstance(files, list) else []
     # Once a config file exists it owns the source list, so default sources can be removed.
     if isinstance(raw.get("sources"), dict):
         cfg["sources"] = {k: v for k, v in raw["sources"].items() if isinstance(v, dict)}
@@ -228,6 +238,13 @@ def update_config(patch: dict) -> dict:
     """Apply a partial config. A source spec replaces the old one; a null spec deletes it.
     memory_policies is replaced as a whole; trim and pipeline are merged."""
     cfg = config()
+    rules = patch.get("source_rules", {})
+    if not isinstance(rules, dict) or any(not isinstance(v, str) or not k.strip() for k, v in rules.items()):
+        raise ValueError("source_rules 应为来源名到规则文本的 JSON 对象")
+    if len(str(patch.get("memory_rules", ""))) > 2000 or sum(map(len, rules.values())) > 4000:
+        raise ValueError("全局规则上限 2000 字，来源规则合计上限 4000 字")
+    if patch.get("model_provider", cfg["model_provider"]) not in ("cli", "api"):
+        raise ValueError("未知模型类型")
     for k, v in patch.items():
         if k == "sources" and isinstance(v, dict):
             for name, spec in v.items():
@@ -254,7 +271,8 @@ def conn() -> sqlite3.Connection:
         c.close()
         raise RuntimeError(f"{DB} 是旧版数据库，请删除后重新扫描")
     for table, column, kind in (("events", "cwd", "TEXT"), ("digests", "projects", "TEXT"), ("digests", "consumed_batch", "INTEGER"),
-                                ("memories", "certainty", "TEXT"), ("memories", "reviewed_at", "TEXT"), ("memories", "aliases", "TEXT"), ("memories", "applies", "TEXT"), ("batches", "output", "TEXT"),
+                                ("memories", "certainty", "TEXT"), ("memories", "reviewed_at", "TEXT"), ("memories", "aliases", "TEXT"), ("memories", "applies", "TEXT"), ("memories", "topic", "TEXT"),
+                                ("memories", "also_projects", "TEXT"), ("batches", "output", "TEXT"),
                                 ("batches", "trace", "TEXT")):
         if column not in columns[table]:
             c.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
@@ -547,7 +565,7 @@ def scan_command(c, source, spec, trim, mapping, stats):
     cmd = str(spec.get("command") or "").strip()
     if not cmd:
         raise ValueError("未配置 command")
-    proc = subprocess.run(shlex.split(cmd), capture_output=True, text=True, timeout=_int(spec.get("timeout_seconds"), 60, 1))
+    proc = subprocess.run(shlex.split(cmd), env={k: v for k, v in os.environ.items() if k != "AMH_API_KEY"}, capture_output=True, text=True, timeout=_int(spec.get("timeout_seconds"), 60, 1))
     if proc.returncode:
         raise RuntimeError((proc.stderr or proc.stdout).strip()[-500:] or f"exit {proc.returncode}")
     stats["files"] += 1

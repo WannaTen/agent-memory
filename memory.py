@@ -97,7 +97,7 @@ def get(c, mid):
 
 
 def source_count(c, mid) -> int:
-    return c.execute("SELECT COUNT(DISTINCT ref) FROM evidence WHERE memory_id=?", (mid,)).fetchone()[0]
+    return c.execute("SELECT COUNT(DISTINCT ref) FROM evidence WHERE memory_id=? AND op IS NOT 'maintenance'", (mid,)).fetchone()[0]
 
 
 def score(m, sources: int, cfg, now=None) -> float:
@@ -182,6 +182,27 @@ def resolve_evidence(raw, inputs: dict) -> list[dict]:
     return out
 
 
+# A report about a memory being found, imported or verified is not another
+# observation of the underlying fact. Keep the original digest for diagnostics.
+MAINTENANCE = re.compile(
+    r"(?:记忆|memory hub|amh).{0,24}(?:已入库|补录成功|成功入库|已保存|已记住|再次确认|重放|召回了)"
+    r"|(?:重置.*摘要.*补跑|(?:进入|写入|存入|保存到)(?:全局|长期)?记忆|(?:amh (?:search|show|trace)).{0,32}(?:查到|找到|命中))",
+    re.I)
+
+
+def independent_evidence(e):
+    if e["verified"] == USER_WORDS:
+        return True
+    if MAINTENANCE.search(e["quote"]):
+        return False
+    if e.get("injected_text") and user_said(e["quote"], e["injected_text"]):
+        return False
+    # A model can quote just the fact in a longer maintenance report.
+    needle = norm_text(e["quote"].rstrip("…"))
+    lines = [line for line in e["text"].splitlines() if needle in norm_text(line)]
+    return not lines or any(not MAINTENANCE.search(line) for line in lines)
+
+
 def decide_origin(claimed, evidence) -> str:
     """explicit needs a quote found in the user's own messages; a digest's say-so or imported evidence is inferred."""
     ok = any(e["verified"] == USER_WORDS and e["source_kind"] == "session" for e in evidence)
@@ -226,6 +247,8 @@ def modify(c, target, op, change: dict, evidence, origin, actor, batch_id) -> st
     A revise without evidence (a review fixing kind, title or certainty) neither confirms nor revives it."""
     observed = latest(*(e["observed_at"] for e in evidence)) if evidence else None
     reason = change.get("reason") or ""
+    if target["topic"] and observed and observed < (target["last_confirmed_at"] or ""):
+        raise ValueError("较旧的证据不能覆盖当前目标或进度")
     if op == "revise":
         update_memory(c, target["id"], actor, "revise", batch_id, note=reason, kind=change.get("kind") or target["kind"], title=change.get("title") or target["title"],
                       content=change["content"], status="active" if evidence else target["status"],
@@ -239,7 +262,7 @@ def modify(c, target, op, change: dict, evidence, origin, actor, batch_id) -> st
         title = change.get("title") or target["title"]
         mid = create_memory(c, actor, "supersede", batch_id, note=joined(f"取代「{target['title']}」", reason),
                             kind=change.get("kind") or target["kind"], scope=target["scope"], title=title, content=change["content"],
-                            origin=origin, certainty=change.get("certainty"), supersedes=target["id"], last_confirmed_at=observed,
+                            origin=origin, topic=target["topic"], also_projects=target["also_projects"], certainty=change.get("certainty"), supersedes=target["id"], last_confirmed_at=observed,
                             aliases=json.dumps(change.get("aliases") or aliases_of(target), ensure_ascii=False),
                             applies=change.get("applies") or target["applies"])
         update_memory(c, target["id"], actor, "supersede", batch_id, note=joined(f"被「{title}」取代", reason),
@@ -256,11 +279,15 @@ def joined(what: str, reason: str) -> str:
     return f"{what}：{reason}" if reason else what
 
 
+def version_id(c, mid):
+    return c.execute("SELECT MAX(id) FROM memory_versions WHERE memory_id=?", (mid,)).fetchone()[0]
+
+
 def propose(c, target, op, change, evidence, origin, reason, batch_id):
     """Queue a change for the user. A memory has at most one pending proposal: the newer one replaces it."""
     c.execute("UPDATE proposals SET status='replaced', resolved_at=? WHERE memory_id=? AND status='pending'", (now_iso(), target["id"]))
     keep = ("source_kind", "ref", "from_seq", "to_seq", "quote", "verified", "observed_at")
-    payload = {**change, "origin": origin, "evidence": [{k: e.get(k) for k in keep} for e in evidence]}
+    payload = {**change, "base_version": version_id(c, target["id"]), "origin": origin, "evidence": [{k: e.get(k) for k in keep} for e in evidence]}
     c.execute("INSERT INTO proposals(memory_id, op, payload, reason, batch_id, created_at) VALUES(?,?,?,?,?,?)",
               (target["id"], op, json.dumps(payload, ensure_ascii=False), reason, batch_id, now_iso()))
 
@@ -296,9 +323,12 @@ def apply_one(c, cfg, op, inputs, mem_aliases, batch_id, stats):
         return None
     if name not in OPS:
         raise Rejected(f"未知操作 {name!r}")
-    evidence = resolve_evidence(op.get("evidence"), inputs)
+    evidence = [e for e in resolve_evidence(op.get("evidence"), inputs) if e["verified"]]
     if not evidence:
-        raise Rejected(f"{name} 没有引用有效输入作为证据")
+        raise Rejected(f"{name} 缺少能在输入中核实的引文")
+    evidence = [e for e in evidence if independent_evidence(e)]
+    if not evidence:
+        return None  # known feedback loop, not a retryable malformed batch
     origin = decide_origin(op.get("origin"), evidence)
     change = {"title": clean(op.get("title"), 120), "content": clean(op.get("content")), "reason": clean(op.get("reason"), 300)}
     if op.get("kind") in cfg["memory_policies"]:
@@ -314,10 +344,19 @@ def apply_one(c, cfg, op, inputs, mem_aliases, batch_id, stats):
         if not change["content"]:
             raise Rejected("add 缺少内容")
         kind = change.pop("kind", "default")
+        topic = clean(op.get("topic"), 80).casefold()
+        if not re.fullmatch(r"(?:goal|progress):[\w.-]+", topic):
+            topic = None
         scope = decide_scope(op.get("scope"), evidence)
         change["title"] = change["title"] or clip(change["content"], 60)
         target = None
-        if policy(cfg, kind)["singleton"]:
+        if topic:
+            target = c.execute("""SELECT * FROM memories WHERE scope=? AND topic=?
+                                  AND status IN ('active','stale') ORDER BY last_confirmed_at DESC LIMIT 1""",
+                               (scope, topic)).fetchone()
+            if target:
+                name = "confirm" if target["content"] == change["content"] else "revise"
+        elif policy(cfg, kind)["singleton"]:
             target = c.execute("SELECT * FROM memories WHERE kind=? AND scope=? AND status IN ('active','stale') ORDER BY updated_at DESC LIMIT 1",
                                (kind, scope)).fetchone()
             name = "revise" if target else name
@@ -325,7 +364,7 @@ def apply_one(c, cfg, op, inputs, mem_aliases, batch_id, stats):
             target = find_duplicate(c, kind, scope, change["content"])
             name = "confirm" if target else name
         if not target:
-            mid = create_memory(c, "model", "add", batch_id, kind=kind, scope=scope, title=change["title"], content=change["content"],
+            mid = create_memory(c, "model", "add", batch_id, kind=kind, scope=scope, topic=topic, title=change["title"], content=change["content"],
                                 aliases=json.dumps(change.get("aliases") or [], ensure_ascii=False), applies=change.get("applies"),
                                 origin=origin, certainty=change.get("certainty"), last_confirmed_at=latest(*(e["observed_at"] for e in evidence)))
             for e in evidence:
@@ -339,6 +378,14 @@ def apply_one(c, cfg, op, inputs, mem_aliases, batch_id, stats):
     if target["status"] not in LIVE:
         raise Rejected(f"{name} 的目标已不是有效记忆")
 
+    if max(e["observed_at"] for e in evidence) < (target["last_confirmed_at"] or ""):
+        return None  # replaying old evidence cannot change or revive a newer fact
+    if target["topic"]:
+        if name == "confirm":
+            if not change["content"]:
+                return None
+            if change["content"] != target["content"]:
+                name = "revise"
     if name == "confirm":
         for e in evidence:
             add_evidence(c, target["id"], e, "confirm", batch_id)
@@ -387,7 +434,15 @@ def review_one(c, cfg, op, inputs, mem_aliases, batch_id, stats):
     if name == "keep":
         stats["kept"] += 1
         return target["id"]
-    evidence = resolve_evidence(op.get("evidence"), inputs)
+    evidence = [e for e in resolve_evidence(op.get("evidence"), inputs) if e["verified"]]
+    if op.get("evidence") and not evidence:
+        raise Rejected("复查引用的证据无法核实")
+    if name == "retire" and target["topic"] and not evidence:
+        raise Rejected("停用当前目标或阶段需要新证据")
+    if evidence:
+        evidence = [e for e in evidence if independent_evidence(e)]
+        if not evidence:
+            return None
     change = {"title": clean(op.get("title"), 120) or target["title"], "content": clean(op.get("content")) or target["content"],
               "reason": clean(op.get("reason"), 300)}
     if op.get("kind") in cfg["memory_policies"]:
@@ -423,6 +478,8 @@ def review_one(c, cfg, op, inputs, mem_aliases, batch_id, stats):
                 stats["kept"] += 1
             return target["id"]
         origin = decide_origin(op.get("origin"), evidence) if touches_content else target["origin"]
+    if evidence and max(e["observed_at"] for e in evidence) < (target["last_confirmed_at"] or ""):
+        return None
     if target["pinned"] or target["user_edited"]:
         reason = "固定或手动修改过的记忆"
     else:
@@ -449,20 +506,27 @@ def apply_merges(c, scope, merges, mem_aliases: dict, batch_id) -> dict:
                 raise Rejected("至少需要两条存在的记忆")
             if any(r["status"] not in LIVE or r["scope"] != scope for r in rows) or len({r["kind"] for r in rows}) > 1:
                 raise Rejected("只能合并同一范围、同一 kind 的有效记忆")
+            if any(r["topic"] or r["also_projects"] for r in rows):
+                raise Rejected("带主题或跨项目适用范围的记忆不参与普通合并")
             if any(r["pinned"] or r["user_edited"] for r in rows):
                 raise Rejected("包含固定或手动修改过的记忆")
+            if any(c.execute("SELECT 1 FROM proposals WHERE memory_id=? AND status='pending'", (r["id"],)).fetchone() for r in rows):
+                raise Rejected("待审批的记忆不能自动合并")
             content, reason = clean(g.get("content")), clean(g.get("reason"), 300)
             if not content:
                 raise Rejected("缺少合并后的内容")
             title = clean(g.get("title"), 120) or rows[0]["title"]
+            aliases = clean_aliases([a for r in rows for a in aliases_of(r)])
             new = create_memory(c, "model", "merge", batch_id, note=joined(f"由 {len(rows)} 条合并", reason), kind=rows[0]["kind"], scope=scope,
+                                aliases=json.dumps(aliases, ensure_ascii=False),
+                                certainty="unconfirmed" if any(r["certainty"] == "unconfirmed" for r in rows) else rows[0]["certainty"],
                                 title=title, content=content, applies=next((r["applies"] for r in rows if r["applies"]), None),
                                 origin="explicit" if any(r["origin"] == "explicit" for r in rows) else "inferred",
                                 created_at=min(r["created_at"] for r in rows),
                                 last_confirmed_at=latest(*(r["last_confirmed_at"] for r in rows)))
             for r in rows:
                 c.execute("""INSERT OR IGNORE INTO evidence(memory_id, source_kind, ref, from_seq, to_seq, quote, verified, observed_at, op, batch_id, created_at)
-                             SELECT ?, source_kind, ref, from_seq, to_seq, quote, verified, observed_at, 'merge', ?, ? FROM evidence WHERE memory_id=?""",
+                             SELECT ?, source_kind, ref, from_seq, to_seq, quote, verified, observed_at, CASE WHEN op='maintenance' THEN op ELSE 'merge' END, ?, ? FROM evidence WHERE memory_id=?""",
                           (new, batch_id, now_iso(), r["id"]))
                 update_memory(c, r["id"], "model", "merge", batch_id, note=joined(f"合并进「{title}」", reason), status="merged", merged_into=new)
             stats["merged"] += len(rows)
@@ -497,18 +561,19 @@ def every_session(m) -> bool:
     """Of use whatever the task: it goes into every brief, so being shown says nothing about being needed."""
     if m["pinned"]:
         return True
+    if m["topic"] or m["kind"] == "history":
+        return False
     return m["applies"] == ALWAYS if m["applies"] else m["kind"] in UNTAGGED_ALWAYS
 
 
 def last_used(c, m) -> str:
     """When it was last confirmed by a session or handed to an agent for what it was doing. Memories of
-    use every session go by confirmation only."""
+    use every session also count deliberate opens, never automatic display."""
     at = m["last_confirmed_at"] or m["created_at"] or ""
-    if not every_session(m):
-        used = c.execute(f"SELECT MAX(at) FROM recalls WHERE memory_id=? AND op IN ({','.join('?' * len(USED_OPS))})",
-                         (m["id"], *USED_OPS)).fetchone()[0]
-        at = max(at, used or "")
-    return at
+    ops = ("show",) if every_session(m) else USED_OPS
+    used = c.execute(f"SELECT MAX(at) FROM recalls WHERE memory_id=? AND op IN ({','.join('?' * len(ops))})",
+                     (m["id"], *ops)).fetchone()[0]
+    return max(at, used or "")
 
 
 def revive(c, mid):
@@ -592,6 +657,8 @@ def resolve_proposal(c, pid, accept: bool):
         if not target or target["status"] not in LIVE:
             raise ValueError("目标记忆已不是有效状态")
         payload = json.loads(p["payload"])
+        if "base_version" in payload and payload["base_version"] != version_id(c, target["id"]):
+            raise ValueError("建议生成后记忆已变更，请重新复查，避免覆盖新内容")
         modify(c, target, p["op"], payload, payload.get("evidence") or [], payload.get("origin", "inferred"), "user", p["batch_id"])
     c.execute("UPDATE proposals SET status=?, resolved_at=? WHERE id=?", ("accepted" if accept else "rejected", now_iso(), pid))
 

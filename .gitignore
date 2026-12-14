@@ -3,3 +3,16 @@ data/
 __pycache__/
 *.pyc
 .DS_Store
+.env
+.env.*
+!.env.example
+*.db
+*.db-*
+*.sqlite*
+*.log
+backups/
+.coverage
+.pytest_cache/
+.venv/
+dist/
+*.amh-backup

@@ -8,6 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from tests import _sandbox  # noqa: F401
 import recent_work
 import store
 
@@ -27,7 +28,7 @@ class RecentWorkTest(unittest.TestCase):
         self.c.execute("INSERT INTO sessions(id, source, cwd, title) VALUES(?, 'droid', '/workspace/project', '常驻工具')",
                        ("droid:folder/native",))
 
-    def add(self, when, body="目标：做工具\n结果：完成\n遗留：实测", project="always-on", created="2026-11-23T11:00:00Z"):
+    def add(self, when, body="目标：做工具\n结果：完成\n遗留：实测", project="research", created="2026-11-23T11:00:00Z"):
         return self.c.execute("""INSERT INTO digests(session_id, project, ts_end, body, created_at)
                                 VALUES('droid:folder/native', ?, ?, ?, ?)""", (project, when, body, created)).lastrowid
 
@@ -56,8 +57,8 @@ class RecentWorkTest(unittest.TestCase):
     def test_exact_project_and_full_body_keywords_filter_before_limit(self):
         self.add("2026-11-22T00:00:00Z", body="目标：只有无关内容")
         hit = self.add("2026-11-21T00:00:00Z", body="结果：" + "字" * 500 + " API 完成")
-        self.add("2026-11-23T00:00:00Z", body="结果：API 完成", project="always-on-other")
-        out = self.query(project="always-on", query="api 完成", limit=1)
+        self.add("2026-11-23T00:00:00Z", body="结果：API 完成", project="research-other")
+        out = self.query(project="research", query="api 完成", limit=1)
         self.assertEqual([x["id"] for x in out["items"]], [f"s{hit}"])
         self.assertFalse(out["has_more"])
         self.assertTrue(out["items"][0]["truncated"])

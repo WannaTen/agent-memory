@@ -11,15 +11,18 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
 
-os.environ.setdefault("AMH_DATA", tempfile.mkdtemp(prefix="amh-test-") + "/data")
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+
+from tests._sandbox import reset_data
 
 import adapters  # noqa: E402
 import app  # noqa: E402
 import memory as mem  # noqa: E402
 import paseo_sessions  # noqa: E402
 import pipeline  # noqa: E402
+import quality
 import recall  # noqa: E402
 import store  # noqa: E402
 
@@ -30,7 +33,7 @@ def add(c, title, content, kind="user", scope="global", **fields):
 
 class RecallTest(unittest.TestCase):
     def setUp(self):
-        shutil.rmtree(store.DATA, ignore_errors=True)
+        reset_data()
         store.save_config({"sources": {}})
         self.cfg = store.config()
         self.c = store.conn()
@@ -68,14 +71,14 @@ class RecallTest(unittest.TestCase):
     def test_brief_follows_when_a_memory_is_of_use(self):
         mem.update_memory(self.c, self.proxy, "test", "aliases", None, applies="每次")
         xhs = add(self.c, "浏览小红书时可直接收藏", "用户授权浏览小红书时直接收藏有意思的帖子", applies="浏览小红书时")
-        rule = add(self.c, "常驻派活只用 hand_off", "常驻用 hand_off 和 tell_session 派活", kind="practice", scope="project:always-on",
-                   applies="常驻派活时")
+        rule = add(self.c, "研究助手核查引文", "研究助手核查论文引文时对照原文", kind="practice", scope="project:research",
+                   applies="研究助手核查引文时")
         text = self.call(op="brief", project="paseo")["text"]
         self.assertIn("## 环境", text)
         self.assertIn(self.proxy[:8], text)
         self.assertNotIn(xhs[:8], text)
         self.assertNotIn(rule[:8], text)
-        self.assertIn(rule[:8], self.call(op="brief", project="always-on")["text"])  # its own project still lists it by title
+        self.assertIn(rule[:8], self.call(op="brief", project="research")["text"])  # its own project still lists it by title
         out = self.call(op="prompt", project="paseo", session="x1", query="帮我浏览一下小红书上的帖子，有意思的收藏")
         self.assertEqual(out["ids"], [xhs])
 
@@ -108,11 +111,79 @@ class RecallTest(unittest.TestCase):
         self.assertEqual(self.call(op="prompt", project="paseo", session="s1", query="提交")["ids"], [])
         self.assertEqual(self.c.execute("SELECT COUNT(*) FROM recalls WHERE op='prompt'").fetchone()[0], 1)  # misses are not logged
         # A new brief (after /clear or compaction) starts a fresh context; what it shows is not repeated.
-        self.call(op="brief", project="paseo", session="s1")
+        brief = self.call(op="brief", project="paseo", session="s1")
+        self.assertNotIn(self.compact, brief["ids"])  # title only, so the full answer is still needed
+        self.assertEqual(self.call(op="prompt", project="paseo", session="s1", query=prompt)["ids"], [self.compact])
+        self.c.execute("UPDATE memories SET pinned=1 WHERE id=?", (self.compact,))
+        self.assertIn(self.compact, self.call(op="brief", project="paseo", session="s1")["ids"])
         self.assertEqual(self.call(op="prompt", project="paseo", session="s1", query=prompt)["ids"], [])
         self.assertEqual(self.call(op="prompt", project="paseo", session="s2", query=prompt)["ids"], [self.compact])
         # Other projects' memories are only found by searching.
         self.assertEqual(self.call(op="prompt", project="paseo", session="s3", query="AIHOT 高峰费用为什么异常")["ids"], [])
+
+    def test_exact_alias_dedup_and_revision(self):
+        self.c.execute("UPDATE memories SET aliases=? WHERE id=?", ('["Tailscale"]', self.proxy))
+        req = dict(op="prompt", query="tailscale", session="one")
+        self.call(op="show", ids=[self.proxy], session="one")
+        self.assertFalse(self.call(**req)["ids"])
+        self.c.execute("UPDATE recalls SET at='2020-01-01' WHERE session_id='one'")
+        mem.user_action(self.c, self.proxy, "edit", content="更新后的代理")
+        self.assertIn("更新后的代理", self.call(**req)["text"])
+        add(self.c, "Tailscale", "同名")
+        self.assertFalse(self.call(op="prompt", query="Tailscale", session="two")["ids"])
+
+    def test_budgets_include_wrapper_and_ids(self):
+        self.cfg["recall"].update(prompt_chars=320, brief_total_chars=350)
+        mid = add(self.c, "Tailscale", "长" * 2000)
+        prompt = self.call(op="prompt", query="Tailscale")
+        self.assertLessEqual(len(prompt["text"]), 320)
+        self.assertIn("amh show " + mid[:8], prompt["text"])
+        self.assertTrue(prompt["text"].endswith("</system-reminder>"))
+        brief = self.call(op="brief", project="paseo")
+        self.assertLessEqual(len(brief["text"]), 350)
+        self.assertTrue(all(i[:8] in brief["text"] for i in brief["ids"]))
+        self.cfg["recall"].update(prompt_chars=0, brief_total_chars=0)
+        self.assertEqual(self.call(op="prompt", query="Tailscale")["text"], "")
+        self.assertEqual(self.call(op="brief")["text"], "")
+
+    def test_compact_search_redaction_and_archived_show(self):
+        body = "长" * 1000 + "Tailscale 设置"
+        mid = add(self.c, "联网", body)
+        req = dict(op="search", query="Tailscale password=example123")
+        result = self.call(**req)
+        self.assertIn("Tailscale 设置", result["text"])
+        self.assertLess(len(result["text"]), 500)
+        self.assertIn(body, self.call(**req, full=True)["text"])
+        logs = self.c.execute("SELECT query FROM recalls WHERE memory_id=?", (mid,)).fetchall()
+        self.assertTrue(logs and all("[REDACTED]" in r[0] and "example123" not in r[0] for r in logs))
+        mem.user_action(self.c, mid, "archive")
+        with self.assertRaises(KeyError):
+            self.call(op="show", ids=[mid])
+
+    def test_recall_query_count_does_not_grow_with_memories(self):
+        for i in range(100):
+            add(self.c, str(i), "测试", scope="project:elsewhere")
+        queries = []
+        self.c.set_trace_callback(queries.append)
+        self.call(op="brief", preview=True, project="paseo")
+        self.assertLessEqual(len(queries), 4)
+
+    def test_quality_checks_history_project_and_pending_without_writes(self):
+        self.c.execute("UPDATE memories SET also_projects=? WHERE id=?", ('["related"]', self.compact))
+        self.c.execute("INSERT INTO proposals(memory_id,op) VALUES(?, 'revise')", (self.compact,))
+        aliases, _ = pipeline.memory_context(self.c, self.cfg, ["global", "project:related"])
+        self.assertIn(self.compact, aliases.values())
+        before = self.c.total_changes
+        cases = [
+            {"op": "prompt", "project": "AIHOT", "query": "AIHOT 高峰费用异常", "avoid": [self.other[:8]]},
+            {"op": "search", "query": "AIHOT 高峰费用异常", "want": [self.other[:8]]},
+            {"op": "prompt", "project": "related", "query": "压缩要走普通客户端路径", "want": [self.compact[:8]], "contains": ["待审批"]},
+        ]
+        self.assertFalse(any(r["failed"] for r in quality.evaluate(self.c, self.cfg, cases)))
+        self.assertEqual(self.c.total_changes, before)
+        self.assertIn("待审批", self.call(op="show", ids=[self.compact])["text"])
+        duplicate = add(self.c, "默认用中文交流", "用户明确要求用中文交流", scope="project:another")
+        self.assertTrue(any({a, b} == {duplicate[:8], self.lang[:8]} for _, a, b in quality.duplicates(self.c)))
 
     def test_aliases_match_words_the_memory_never_uses(self):
         self.c.execute("UPDATE memories SET aliases=? WHERE id=?", ('["上下文满了", "compact"]', self.compact))
@@ -238,7 +309,7 @@ class ClientTest(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        shutil.rmtree(store.DATA, ignore_errors=True)
+        reset_data()
         store.save_config({"sources": {}})
         c = store.conn()
         add(c, "默认用中文交流", "用户明确要求用中文交流")
@@ -263,6 +334,12 @@ class ClientTest(unittest.TestCase):
         return subprocess.run([sys.executable, str(ROOT / "amh.py"), *args], input=stdin, text=True, capture_output=True,
                               env={**self.env, **(env or {})}, timeout=30)
 
+    @patch.object(app, "TOKEN", "sample")
+    def test_authenticated_cli(self):
+        for token, ok in [("", False), ("wrong", False), ("sample", True)]:
+            out = self.amh("--url", self.url, "search", "中文", env={"AMH_TOKEN": token})
+            self.assertEqual(out.returncode == 0, ok, out.stderr)
+
     def test_hook_injects_the_brief_and_stays_quiet_on_failure(self):
         event = json.dumps({"hook_event_name": "SessionStart", "session_id": "x", "cwd": "/w/proj", "source": "startup"})
         out = self.amh("--url", self.url, "hook", "--agent", "claude", stdin=event)
@@ -274,6 +351,20 @@ class ClientTest(unittest.TestCase):
             out = self.amh(*args, "hook", stdin=event, env=env)
             self.assertEqual((out.returncode, out.stdout), (0, ""))
         self.assertEqual(self.amh("--url", self.url, "hook", stdin="not json").returncode, 0)
+
+    def test_codex_hook_activity_and_cli_session(self):
+        event = json.dumps({"hook_event_name": "SessionStart", "session_id": "codex-one", "cwd": "/w/proj"})
+        out = self.amh("--url", self.url, "hook", "--agent", "codex", stdin=event)
+        self.assertIn("默认用中文交流", json.loads(out.stdout)["hookSpecificOutput"]["additionalContext"])
+        status = self.amh("--url", self.url, "status")
+        self.assertIn("Hub 最近记录的简报请求", status.stdout)
+        c = store.conn()
+        self.addCleanup(c.close)
+        self.assertTrue(recall.hook_activity(c)["codex"]["brief"])
+        mid = c.execute("SELECT id FROM memories WHERE title='默认用中文交流'").fetchone()[0]
+        out = self.amh("--url", self.url, "show", mid, env={"AMH_SESSION_ID": "", "CODEX_THREAD_ID": "codex-one"})
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertTrue(c.execute("SELECT 1 FROM recalls WHERE op='show' AND session_id='codex-one'").fetchone())
 
     def test_commands_report_errors(self):
         self.assertIn("默认用中文交流", self.amh("--url", self.url, "search", "中文").stdout)
