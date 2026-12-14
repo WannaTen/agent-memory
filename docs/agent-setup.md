@@ -15,7 +15,7 @@
 
 **原生 Python** 适合复用已有模型 CLI 的用户。使用 Python 3.11 或 3.12，在仓库根目录执行 `python3 app.py`，在另一终端验收。默认地址是 `http://127.0.0.1:8765`。长期运行参考[部署文档](deploy.md)。如设置 AMH_DATA，使用独立的持久目录。原生启动不会自动读取 .env。
 
-**Docker Compose** 适合使用模型 API 的用户。在有 Docker 的宿主执行。先按照[快速开始](quickstart.md)准备权限受限的 .env，保留已有配置。AMH_TOKEN 是 Hub 的管理密码，AMH_API_KEY 是模型服务密钥。两者分开设置。
+**Docker Compose** 在有 Docker 的宿主执行。仅在可信单用户本机使用默认免密模式。保留已有 .env 和密码，无需为首次本地启动创建密码。模型参数见[快速开始](quickstart.md)。
 
 ```sh
 docker compose config -q
@@ -23,7 +23,7 @@ docker compose up -d --build
 docker compose ps
 ```
 
-等待 hub 显示 healthy。模板仅发布在宿主回环地址，浏览器登录用户名为 amh。CLI 和 Hook 进程也要继承 AMH_TOKEN，Compose 的 .env 不会自动传给其他进程。不要把密码拼进 URL 或 Hook 命令。不要把 AMH_DESKTOP=1 的端口开放到网络。远程接入先读[安全说明](../SECURITY.md)。
+等待 hub 显示 healthy。模板仅发布在宿主回环地址。默认免密时直接访问。若部署者设置了 AMH_TOKEN，浏览器登录用户名为 amh，CLI 和 Hook 也要继承 AMH_TOKEN。不要把密码写入 URL。不要将桌面模板接入远程代理。
 
 ## 3. 验证连接与模型
 

@@ -1,6 +1,6 @@
 # Security
 
-The bundled Compose file sets AMH_DESKTOP=1 to allow authenticated configuration via a loopback Host through Docker. This grants command execution privileges to token holders. Keep the port published only on 127.0.0.1. Disable desktop mode before enabling any proxy or remote access.
+The bundled Compose file publishes only on 127.0.0.1. It trusts the single Docker IPv4 gateway for loopback Host requests without proxy headers. Local processes can read memories and configure executable commands. Only use passwordless mode on a trusted single-user machine without proxies or tunnels. Set AMH_TOKEN to require authentication. Before remote deployment disable AMH_DESKTOP and remove AMH_LOCAL_FORWARDER, then configure authentication and HTTPS.
 
 This is a single-user service. Use a dedicated OS account, restricted data directory and trusted sources. Model and source commands have the process user's privileges. Keep secrets out of command arguments and configuration returned by the API.
 

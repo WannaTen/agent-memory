@@ -321,6 +321,18 @@ class RequestGuardTest(Base):
         handler.client_address = ("192.0.2.2", 1234)
         self.assertFalse(handler.local_request())
 
+    def test_gateway_detection_is_explicit_and_fails_closed(self):
+        routes = self.src / "route"
+        self.assertIsNone(app.local_forwarder("docker-gateway", routes))
+        address = app.ipaddress.IPv4Address("172.20.0.1")
+        gateway = int(address).to_bytes(4, sys.byteorder).hex()
+        row = f"eth0 00000000 {gateway} 0003 0 0 0 00000000\n"
+        routes.write_text("header\n" + row)
+        self.assertIsNone(app.local_forwarder("", routes))
+        self.assertEqual(app.local_forwarder("docker-gateway", routes), address)
+        routes.write_text("header\n" + row + row.replace(gateway, "01010101"))
+        self.assertIsNone(app.local_forwarder("docker-gateway", routes))
+
     def test_reset_rejects_external_path(self):
         marker = self.src / "keep"
         marker.touch()

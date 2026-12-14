@@ -171,7 +171,8 @@ class CoreTest(unittest.TestCase):
         self.assertEqual((get("practice")["kind"], get("practice")["certainty"], get("practice")["last_confirmed_at"]), ("practice", "unconfirmed", OLD))
         self.assertEqual(get("fine")["content"], "fine")  # new content without evidence is rejected
         self.assertTrue(all(get(k)["reviewed_at"] for k in made))
-        self.assertLess(mem.score(get("practice"), 1, self.cfg), mem.score(get("fine"), 1, self.cfg))
+        # Compare certainty at confirmation time, before different half-lives affect the scores.
+        self.assertLess(mem.score(get("practice"), 1, self.cfg, now=OLD), mem.score(get("fine"), 1, self.cfg, now=OLD))
 
     def test_duplicate_add_becomes_confirm_and_sources_count_once(self):
         _, m = self.add()

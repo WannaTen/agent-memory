@@ -4,19 +4,20 @@
 
 原生运行使用 Python 3.11 或 3.12。在启动进程的终端设置环境变量，执行 `python3 app.py`。服务默认仅本机可用，自动更新和数据采集默认关闭。
 
-使用 Docker 时在仓库根目录执行以下命令。已有 .env 时请保留原文件。
+在可信单用户机器上，直接在仓库根目录运行以下命令。无需创建 .env。
 
 ```sh
-cp -n .env.example .env
-chmod 600 .env
-openssl rand -hex 32
+docker compose up -d --build
+docker compose ps
 ```
 
-将生成的随机值填入 .env 的 AMH_TOKEN，并按下表填写模型参数。运行 `docker compose up -d --build`，用 `docker compose ps` 查看状态。浏览器打开 http://127.0.0.1:8765，用户名 amh，密码为 AMH_TOKEN。端口冲突时修改 AMH_PORT。修改环境变量后重新执行 `docker compose up -d`。
+等待 healthy 后打开 http://127.0.0.1:8765。默认免密，客户端无需 AMH_TOKEN。要加密码或配置模型，可复制 .env.example 为 .env 并限制文件权限。已有 .env 请保留原内容。设置非空 AMH_TOKEN 后，浏览器用 amh 登录，CLI 和 Hook 也需要相同密码。端口冲突时设置 AMH_PORT。修改后运行 `docker compose up -d`。
+
+从旧版升级会保留密码。仅在可信单用户环境中需要改为免密时，清空 .env 中的 AMH_TOKEN，并检查启动 Compose 的终端是否也导出了该变量，再重新创建容器。
 
 Compose 只向宿主回环地址发布端口，使用命名卷持久化数据。运行 `docker compose down` 停止并保留数据。不要加 -v。默认镜像没有第三方模型 CLI。如需导入个人会话，给 hub 的 volumes 添加一条只读挂载，例如 `./my-sessions:/sessions:ro`，在页面添加 JSONL 来源，路径填 /sessions。不要挂载整个主目录。
 
-模板设置 AMH_DESKTOP=1，允许持有管理密码的本机浏览器通过 Docker 转发修改配置。配置权限包括设置可执行命令。不得开放到公网或接入反向代理。改为远程部署前移除此选项，按[部署文档](deploy.md)配置。已有自定义部署不需要启用此选项。
+模板通过 AMH_LOCAL_FORWARDER=docker-gateway 识别宿主回环转发。无法识别时会拒绝未知来源，请按[部署文档](deploy.md)核实具体地址。启用密码后 AMH_DESKTOP=1 允许经本机端口登录配置。任何获准配置的进程都能设置执行命令。勿将此模板直接开放到网络、代理或隧道。远程部署须移除这两个选项并设置密码和 HTTPS。
 
 ## 配置模型
 

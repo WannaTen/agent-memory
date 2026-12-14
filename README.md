@@ -6,7 +6,7 @@
 
 ## 快速开始
 
-**Docker Compose** 适合没有安装智能体命令行工具的用户。在仓库根目录复制 `.env.example` 为 `.env`，将 `AMH_TOKEN` 设为独立随机密码。填写模型服务的 `AMH_API_BASE` 和可选的 `AMH_API_KEY`，然后运行 `docker compose up -d --build`。打开 [本机界面](http://127.0.0.1:8765)，用户名为 `amh`，密码为刚设置的值。详见 [容器与模型配置](docs/quickstart.md)。
+**Docker Compose** 在仓库根目录运行 `docker compose up -d --build`，打开 [本机界面](http://127.0.0.1:8765)。默认仅发布到宿主回环地址，无需创建 .env 或输入密码。已有 `AMH_TOKEN` 仍会生效。模型 API 和可选的登录密码见[容器与模型配置](docs/quickstart.md)。
 
 **直接运行** 可在终端设置上述模型环境变量后执行 `python3 app.py`。已有 CLI 用户可以沿用原命令。直接运行不会读取 `.env`。
 

@@ -6,7 +6,7 @@ Local-first, traceable memory for general-purpose AI agents. Let a tutor remembe
 
 ## Try it locally
 
-With Docker Compose, copy `.env.example` to `.env`, set a unique random `AMH_TOKEN`, and supply `AMH_API_BASE` (including /v1) and optionally `AMH_API_KEY`. Run `docker compose up -d --build`. Sign in as `amh` with your token at http://127.0.0.1:8765. In Settings select the OpenAI-compatible API, enter the model ID and save. Test the connection and run the temporary demo on Overview. This uses model credits and keeps sample data separate from your store.
+Run `docker compose up -d --build` and open http://127.0.0.1:8765. The default template only publishes to host loopback. No password or .env file is required on a trusted single-user machine. To require login set `AMH_TOKEN` in .env and sign in as `amh`. Existing passwords remain active. For model access, set `AMH_API_BASE` (including /v1) and optionally `AMH_API_KEY`, then rerun `docker compose up -d`. Select the API in Settings, save a model ID and run the temporary demo on Overview. Model usage may incur fees.
 
 For a native install, export model variables in the shell or use a trusted CLI. The following steps import the examples into the selected store.
 

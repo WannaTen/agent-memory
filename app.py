@@ -13,6 +13,7 @@ import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 import memory as mem
@@ -29,8 +30,29 @@ WEB = ROOT / "web" / "index.html"
 
 # Read once. Do not pass the admin credential to model or source subprocesses.
 TOKEN = os.environ.pop("AMH_TOKEN", "")
-_forwarder = os.getenv("AMH_LOCAL_FORWARDER", "").strip()
-LOCAL_FORWARDER = ipaddress.ip_address(_forwarder) if _forwarder else None
+
+
+def local_forwarder(value, routes=Path("/proc/net/route")):
+    """Only the loopback-published Compose template opts into gateway detection."""
+    if value != "docker-gateway":
+        return ipaddress.ip_address(value) if value else None
+    try:
+        gateways = set()
+        for line in routes.read_text().splitlines()[1:]:
+            cols = line.split()
+            if len(cols) >= 8 and cols[1] == cols[7] == "00000000" and int(cols[3], 16) & 3 == 3:
+                addr = ipaddress.IPv4Address(int.from_bytes(bytes.fromhex(cols[2]), sys.byteorder))
+                if not addr.is_unspecified:
+                    gateways.add(addr)
+        if len(gateways) == 1:
+            return gateways.pop()
+    except (OSError, ValueError):
+        pass
+    print("Cannot determine a unique Docker gateway. Only loopback is trusted.", file=sys.stderr)
+    return None
+
+
+LOCAL_FORWARDER = local_forwarder(os.getenv("AMH_LOCAL_FORWARDER", "").strip())
 EXTRA_HOSTS = {h.strip().lower() for h in os.getenv("AMH_ALLOWED_HOSTS", "").split(",") if h.strip()}
 OWN_HOSTS = {"localhost", socket.gethostname().lower(), socket.gethostname().lower().split(".")[0] + ".local"}
 
@@ -155,7 +177,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.path == "/" and "text/html" in self.headers.get("Accept", ""):
                 self.reply(b"<!doctype html><meta charset=utf-8><title>Agent Memory Hub</title>"
                            b"<h1>Local access only</h1><p>For Docker, use the bundled compose.yaml "
-                           b"with AMH_TOKEN and open http://127.0.0.1:8765 on the host. "
+                           b"and open http://127.0.0.1:8765 on the host. "
                            b"For remote access, configure HTTPS and AMH_TOKEN. See docs/deploy.md.</p>",
                            403, "text/html")
             else:

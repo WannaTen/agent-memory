@@ -31,11 +31,11 @@ python3 app.py
 | `AMH_DATA` | `./data` | 数据目录 |
 | `AMH_ALLOWED_HOSTS` | 空 | 逗号分隔的精确域名，例如 `hub.example.org`。不支持通配后缀 |
 | `AMH_TOKEN` | 空 | 随机生成的高强度管理密码。通过服务管理器安全注入，客户端也要配置 |
-| `AMH_LOCAL_FORWARDER` | 空 | 仅当 Docker 端口只发布到宿主回环地址时，可填容器实际看到的单个可信转发 IP。仍要求回环 Host，拒绝带 Forwarded 或 X-Forwarded-* 的本地豁免。设置密码后照常认证 |
+| `AMH_LOCAL_FORWARDER` | 空 | 仅限回环发布的 Docker 端口。可填精确转发 IP，或像官方模板一样用 `docker-gateway` 在启动时读取唯一默认 IPv4 网关。无法确定时仅允许回环来源免密。仍校验回环 Host 和转发头 |
 
 该转发 IP 将获得本机配置权限。确认没有不可信流量能共用此来源或将 Host 改写为 localhost。不要对公网、局域网或通用代理启用。Docker 网络重建后如地址变化需重新核验。
 
-**升级前检查**：未设置密码时，仅限回环连接且 Host 为 localhost 或回环 IP。旧的局域网、容器端口转发和 HTTPS 代理可能返回 403。设置密码后所有请求均需 HTTP Basic 认证，用户名为 `amh`，密码为 `AMH_TOKEN`。浏览器会弹出登录框。同步更新客户端脚本及 Hook 环境。检查依赖 HTTP 的健康检查。
+**升级前检查**：未设密码时仅允许本机请求及明确配置的本机转发。已有 AMH_TOKEN 不会自动清空。启用后全部请求需 HTTP Basic 认证，用户名为 `amh`。远程部署前移除 AMH_DESKTOP、AMH_LOCAL_FORWARDER，配置密码并同步更新客户端和健康检查。
 
 远程访问必须使用 HTTPS，在可信代理上终止 TLS，保留原始 Host，阻止外部直连后端。代理不得把外部请求改写为 localhost。仅在 Hub 本机通过回环地址修改配置，远程不能提交 `/api/config`。其他获授权的操作仍含读取、更新和删除记忆，仅向本人开放。
 

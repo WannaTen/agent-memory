@@ -9,10 +9,15 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build and check a fresh desktop install
         run: |
-          export AMH_TOKEN="$(openssl rand -hex 32)"
+          unset AMH_TOKEN
           trap 'docker compose down -v' EXIT
           docker compose up -d --build --wait --wait-timeout 90
           url=http://127.0.0.1:8765
+          curl -fsS "$url/api/status" > /dev/null
+          curl -fsS -H 'Content-Type: application/json' -d '{"auto_memory":false}' "$url/api/config" > /dev/null
+          test "$(curl -s -H 'X-Forwarded-For: 192.0.2.1' -o /dev/null -w '%{http_code}' "$url/")" = 403
+          export AMH_TOKEN="$(openssl rand -hex 32)"
+          docker compose up -d --wait --wait-timeout 90
           test "$(curl -s -o /dev/null -w '%{http_code}' "$url/")" = 401
           curl -fsS -u "amh:$AMH_TOKEN" "$url/api/status" > /dev/null
           curl -fsS -u "amh:$AMH_TOKEN" -H 'Content-Type: application/json' -d '{"auto_memory":false}' "$url/api/config" > /dev/null

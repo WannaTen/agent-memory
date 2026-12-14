@@ -4,7 +4,8 @@ services:
     ports:
       - "127.0.0.1:${AMH_PORT:-8765}:8765"
     environment:
-      AMH_TOKEN: ${AMH_TOKEN:?Set a random AMH_TOKEN in .env}
+      AMH_TOKEN: ${AMH_TOKEN:-}
+      AMH_LOCAL_FORWARDER: docker-gateway
       AMH_DESKTOP: "1"
       AMH_API_BASE: ${AMH_API_BASE:-}
       AMH_API_KEY: ${AMH_API_KEY:-}
@@ -13,7 +14,16 @@ services:
     extra_hosts:
       - "host.docker.internal:host-gateway"
     healthcheck:
-      test: ["CMD", "python", "-c", "import base64,os,urllib.request as u; auth=base64.b64encode(('amh:'+os.environ['AMH_TOKEN']).encode()).decode(); u.build_opener(u.ProxyHandler({})).open(u.Request('http://127.0.0.1:8765/',headers={'Authorization':'Basic '+auth}),timeout=4).close()"]
+      test:
+        - CMD
+        - python
+        - -c
+        - |
+          import base64, os, urllib.request as http
+          req = http.Request("http://127.0.0.1:8765/")
+          if token := os.getenv("AMH_TOKEN"):
+              req.add_header("Authorization", "Basic " + base64.b64encode(("amh:" + token).encode()).decode())
+          http.build_opener(http.ProxyHandler({})).open(req, timeout=4).close()
       interval: 30s
       timeout: 5s
       start_period: 10s
