@@ -434,6 +434,50 @@ class ClientTest(unittest.TestCase):
         self.assertFalse((claude / "skills/agent-memory").exists())
         self.assertFalse(wrapper.exists())
 
+    def test_setup_and_install_use_hub_detection_without_writing_model_settings(self):
+        previous = store.CFG.read_bytes()
+        with patch("model_setup.shutil.which", side_effect=lambda name: None if name != "claude" else "/bin/claude"):
+            out = self.amh("setup", "--url", self.url, "--json")
+            self.assertEqual(out.returncode, 0, out.stderr)
+            info = json.loads(out.stdout)
+            self.assertEqual(info["available_agents"], ["claude"])
+            self.assertEqual(len(info["questions"]), 3)
+            self.assertIn("Code Agent", info["questions"][0])
+            self.assertFalse((self.home / ".local/bin/amh").exists())
+            out = self.amh("install", "codex", "--url", self.url)
+            self.assertEqual(out.returncode, 0, out.stderr)
+            for part in ("Hub 端检测到 Claude Code", "先询问用户", "哪个 Code Agent", "默认模型", "会话摘要是否共用"):
+                self.assertIn(part, out.stdout)
+            self.assertIn("codex：hooks", out.stdout)
+        self.assertEqual(store.CFG.read_bytes(), previous)
+
+    def test_setup_local_never_uses_hub_or_installs_hooks(self):
+        out = self.amh("setup", "--local", "--json", env={"AMH_URL": "http://127.0.0.1:9"})
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertTrue(json.loads(out.stdout)["local"])
+        self.assertFalse((self.home / ".local/bin/amh").exists())
+
+    def test_install_respects_existing_selection_without_echoing_secrets(self):
+        before = store.config()
+        self.addCleanup(store.save_config, before)
+        for mode, label in (("all", "保留现有设置"), ("index", "仅建本地索引")):
+            store.update_config({"memory_agent_command": "custom --credential secret-value", "history_mode": mode})
+            out = self.amh("install", "claude", "--url", self.url)
+            self.assertEqual(out.returncode, 0, out.stderr)
+            self.assertIn(label, out.stdout)
+            self.assertNotIn("secret-value", out.stdout + out.stderr)
+            self.assertNotIn("哪个 Code Agent", out.stdout)
+            out = self.amh("setup", "--url", self.url, "--json")
+            self.assertEqual(json.loads(out.stdout)["questions"], [])
+            self.assertNotIn("secret-value", out.stdout + out.stderr)
+
+    def test_unreachable_hub_still_installs_client_and_prompts(self):
+        out = self.amh("install", "codex", "--url", "http://127.0.0.1:9")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn("先询问用户", out.stdout)
+        self.assertIn("未能检查", out.stderr)
+        self.assertTrue((self.home / ".codex/hooks.json").exists())
+
     def test_droid_hooks_json_is_keyed_by_event_and_old_wrapped_layout_is_unwrapped(self):
         factory = self.home / ".factory"
         factory.mkdir()

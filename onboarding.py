@@ -19,13 +19,19 @@ _lock = threading.Lock()
 
 
 def try_model(cfg, demo=False):
-    if not target(cfg):
+    memory = target(cfg)
+    if not memory:
         raise ValueError("请先配置并保存模型 / Save a model first")
     if not _lock.acquire(blocking=False):
         raise ValueError("测试正在运行 / Test already running")
+    stage = "临时示例 / Demo"
     try:
         if not demo:
-            for model in dict.fromkeys([target(cfg), target(cfg, digest=True)]):
+            digest = target(cfg, digest=True)
+            checks = [(memory, "长期记忆模型 / Memory model")]
+            if digest != memory:
+                checks.append((digest, "会话摘要模型 / Digest model"))
+            for model, stage in checks:
                 result = run_agent(model, 'Return only the JSON object {"ok":true}', 30)
                 if result.get("ok") is not True:
                     raise ValueError("模型未返回指定 JSON / Unexpected model response")
@@ -39,7 +45,11 @@ def try_model(cfg, demo=False):
             raise RuntimeError("Demo failed")
         return json.loads(proc.stdout)
     except (OSError, subprocess.TimeoutExpired, RuntimeError, ValueError):
-        raise ValueError("模型测试失败，请核对命令、AMH_API_BASE、密钥和模型名 / Check model settings") from None
+        # The original exception can include process output or provider credentials.
+        hint = ("请核对 AMH_API_BASE、密钥和模型名 / Check endpoint, key and model ID"
+                if cfg.get("model_provider") == "api"
+                else "请核对 Hub 端命令、登录状态和模型名 / Check the Hub CLI, sign-in and model ID")
+        raise ValueError(f"{stage} · 测试失败 / Test failed · {hint}") from None
     finally:
         _lock.release()
 

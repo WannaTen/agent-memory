@@ -4,6 +4,10 @@ Agent Memory Hub 的 agent 端：`SKILL.md` 告诉 agent 什么时候、怎么�
 
 ## 安装
 
+先确认目标 Hub 的地址。在仓库根目录运行 `python3 amh.py setup --json`，或在本 skill 目录运行 `python3 scripts/amh.py setup --json`。首次配置时把 `questions` 里的问题交给用户，确认整理长期记忆的 Code Agent、默认或指定模型、会话摘要是否共用。也可以选兼容 API、自定义命令或仅建本地索引。已配置或仅接入召回时沿用现状。
+
+检测只检查 Hub 端的命令，不执行模型。部署前用 `--local` 检查当前终端。客户端可以与整理工具不同，`amh install codex` 只为 Codex 安装接入，不会修改服务端模型。安装器输出提醒，不会停下来读取答案。负责部署的智能体要等用户确认后再保存模型或进行付费测试。
+
 skill 本身用 [`npx skills`](https://github.com/vercel-labs/skills) 管理：
 
 ```bash

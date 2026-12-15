@@ -8,10 +8,15 @@ document.head.append(sheet);
 const labels = {
   'missing':'漏返', 'partial':'部分返回', 'resume':'继续', 'retry':'重试',
   'Setup & processing': '引导与处理范围',
-  'Which model should summarize conversations?': '用哪个模型生成会话摘要？',
+  'Who should organize long-term memory?': '用哪个工具和模型整理长期记忆？',
+  'Choose a provider': '请选择接入方式', 'Choose a Code Agent': '请选择 Code Agent',
+  'Memory Code Agent': '长期记忆整理工具', 'Digest Code Agent': '会话摘要工具',
+  'Custom command': '自定义命令', 'Agent default': '留空使用工具默认模型',
+  'Memory model': '长期记忆模型', 'Digest model': '会话摘要模型',
+  'Use the same agent and model for summaries': '会话摘要共用同一工具和模型',
+  'Code Agent (CLI)': 'Code Agent（命令行）',
   'Connection': '接入方式', 'Model ID': '模型名称', 'Command': '模型命令',
-  'Use the same model for long-term memory': '长期记忆整理使用同一个模型',
-  'Long-term memory model': '长期记忆整理模型', 'Keep a local index only': '暂不配置，仅建本地索引',
+  'Keep a local index only': '暂不配置，仅建本地索引',
   'Save model choice': '保存模型选择', 'Test saved models': '测试已保存模型',
   'Try a temporary demo': '试用临时示例', 'Connect sources': '接入来源',
   'What should the Hub process?': '哪些内容交给模型处理？',
@@ -63,13 +68,18 @@ $('#startGuide').insertAdjacentHTML('beforebegin', `
 <details class="setup section" id="setup">
   <summary>${text('Setup & processing')}<span class="sub" id="setupSummary"></span></summary>
   <div class="form" id="modelSetup">
-    <div class="question"><span class="label-step">01</span>${text('Which model should summarize conversations?')}</div>
+    <div class="question"><span class="label-step">01</span>${text('Who should organize long-term memory?')}</div>
+    <div class="hint" id="agentDiscovery"></div>
     <div class="setup-grid">
-      ${field('setupProvider','Connection',select('setupProvider',choice('api','OpenAI-compatible API') + choice('cli','CLI') + choice('index','Keep a local index only')))}
-      ${field('setupDigest','Model ID',input('setupDigest','autocomplete="off"'))}
-      <label class="check"><input type="checkbox" id="sameModel" checked>${text('Use the same model for long-term memory')}</label>
+      ${field('setupProvider','Connection',select('setupProvider',choice('','Choose a provider') + choice('cli','Code Agent (CLI)') + choice('api','OpenAI-compatible API') + choice('index','Keep a local index only')))}
+      ${field('memoryRunner','Memory Code Agent',select('memoryRunner',''))}
+      ${field('setupMemory','Memory model',input('setupMemory','autocomplete="off"'))}
     </div>
-    ${field('setupMemory','Long-term memory model',input('setupMemory','autocomplete="off"'))}
+    <label class="check"><input type="checkbox" id="sameModel" checked>${text('Use the same agent and model for summaries')}</label>
+    <div class="setup-grid" id="digestChoice">
+      ${field('digestRunner','Digest Code Agent',select('digestRunner',''))}
+      ${field('setupDigest','Digest model',input('setupDigest','autocomplete="off"'))}
+    </div>
     <div class="hint" id="modelInfo"></div>
     <div class="actions">${button('saveModels','Save model choice',true)}${button('testModels','Test saved models')}${button('testDemo','Try a temporary demo')}</div>
     <div id="trialResult" class="results" role="status"></div>
@@ -112,28 +122,70 @@ let initialized = false, dirtyModel = false, dirtyRange = false, previewKey = nu
 function sharedModel() {
   return $('#sameModel').checked;
 }
+const runners = {codex:'Codex', claude:'Claude Code', droid:'Droid'};
+const stages = ['memory','digest'];
+const modelInput = stage => stage === 'memory' ? $('#setupMemory') : $('#setupDigest');
+const runnerInput = stage => $('#' + stage + 'Runner');
 function modelFields() {
-  const provider = $('#setupProvider').value, index = provider === 'index', cli = provider === 'cli';
-  $('#setupDigest').closest('.field').hidden = index;
-  $('#sameModel').closest('.check').hidden = index;
-  $('#setupMemory').closest('.field').hidden = index || sharedModel();
-  $('#setupDigest').previousElementSibling.dataset.i18n = cli ? 'Command' : 'Model ID';
-  $('#setupDigest').previousElementSibling.textContent = t(cli ? 'Command' : 'Model ID');
-  $('#setupDigest').placeholder = cli ? 'claude -p --output-format json --tools "" --no-session-persistence' : 'model-id';
-  $('#setupMemory').placeholder = cli ? 'command' : 'model-id';
-  $('#testModels').hidden = $('#testDemo').hidden = index;
-  const description = index ? tr('Keep enabled conversations on this machine without automatic model processing.', '已启用的会话保存在本机，不自动调用模型。')
-    : cli ? tr('Run trusted commands on the Hub. CLI presets are in Settings.', '只填写可信的本机命令。设置页提供 CLI 预设。')
-    : state.status.api_base_set ? tr('Endpoint configured. Use model IDs from this provider.', '已配置接口，请填写该服务支持的模型名。')
+  const provider = $('#setupProvider').value;
+  const cli = provider === 'cli', active = cli || provider === 'api';
+  const info = state.status.model_setup;
+  const available = info?.available_agents || [];
+  const detected = available.map(id => runners[id]).filter(Boolean).join(', ');
+  $('#agentDiscovery').textContent = !info ? tr('Legacy Hub. Use the full CLI command.', '旧版 Hub，请填写完整 CLI 命令。')
+    : detected ? tr('Hub CLI detection: ', 'Hub 端检测到的命令：') + detected +
+        tr('. Sign-in has not been verified. Your client can use a different agent.',
+           '。仅检查命令是否存在，未验证登录。接入记忆的客户端可以与整理工具不同。')
+      : tr('No preset CLI detected on the Hub. Install one in the Hub environment or use an API, a trusted command or local indexing.',
+           'Hub 端未检测到内置工具。可在 Hub 运行环境安装，也可选择模型 API、自定义命令或仅建本地索引。');
+  for (const stage of stages) {
+    const select = runnerInput(stage), input = modelInput(stage);
+    const custom = cli && select.value === 'custom';
+    select.closest('.field').hidden = !cli || !info;
+    input.closest('.field').hidden = !active;
+    const key = custom ? 'Command' : stage === 'memory' ? 'Memory model' : 'Digest model';
+    input.previousElementSibling.dataset.i18n = key;
+    input.previousElementSibling.textContent = t(key);
+    input.placeholder = custom ? 'command' : cli ? t('Agent default') : 'model-id';
+    input.disabled = cli && !select.value;
+  }
+  $('#sameModel').closest('.check').hidden = !active;
+  $('#digestChoice').hidden = !active || sharedModel();
+  $('#testModels').hidden = $('#testDemo').hidden = !active;
+  $('#saveModels').disabled = !provider;
+  const description = !provider ? tr('Choose a CLI, an API or local indexing.', '选择 Code Agent、模型 API 或仅建本地索引。')
+    : provider === 'index' ? tr('No automatic model calls. Existing model settings are retained.', '不自动调用模型，保留已有模型设置。')
+    : cli ? tr('Leave the model ID blank to use the CLI default. Only enter trusted commands.', '使用内置工具时可留空模型名以沿用默认模型。自定义命令只填写可信程序。')
+    : state.status.api_base_set ? tr('Both models use the same endpoint.', '摘要和长期记忆模型共用已配置的接口。')
     : tr('Set AMH_API_BASE and optional AMH_API_KEY on the server first.', '请先在服务端设置 AMH_API_BASE 和可选的 AMH_API_KEY。');
-  $('#modelInfo').textContent = description + (index ? '' : tr(' Tests use model credits. The demo uses two fictional conversations in a temporary database.', ' 测试会消耗模型额度，演示仅在临时库中使用两段虚构会话。'));
+  $('#modelInfo').textContent = description + (!active ? '' : tr(' Tests may cost credits. The demo uses two fictional conversations.', ' 测试可能产生费用。演示使用两段虚构会话。'));
 }
 function fillModel(provider, c) {
-  const cli = provider === 'cli', main = cli ? c.memory_agent_command : c.api_model;
+  const cli = provider === 'cli', info = state.status.model_setup;
+  const main = cli ? c.memory_agent_command : c.api_model;
   const digest = cli ? c.digest_agent_command : c.digest_api_model;
-  $('#setupDigest').value = digest || main || '';
-  $('#setupMemory').value = main || '';
   $('#sameModel').checked = !digest || digest === main;
+  for (const stage of stages) {
+    const select = runnerInput(stage);
+    const saved = stage === 'digest' && digest ? 'digest' : 'memory';
+    const selected = info?.[saved] || {agent:'custom'};
+    const options = [choice('', 'Choose a Code Agent')];
+    for (const [id, label] of Object.entries(runners)) {
+      if (info?.available_agents.includes(id)) options.push(choice(id, label));
+      else if (selected.agent === id) options.push(choice(id, label + tr(' (not detected)', '（未检测到）')));
+    }
+    select.innerHTML = options.join('') + choice('custom', 'Custom command');
+    select.value = selected.agent;
+    const raw = saved === 'memory' ? main : digest;
+    modelInput(stage).value = cli && selected.agent !== 'custom' ? selected.model || '' : raw || '';
+  }
+}
+for (const stage of stages) {
+  runnerInput(stage).onchange = () => {
+    // A command must never become a model argument when switching tools.
+    modelInput(stage).value = '';
+    modelFields();
+  };
 }
 function rangeFields() {
   const mode = $('#historyMode').value;
@@ -154,7 +206,10 @@ function clearPreview() {
 }
 $('#modelSetup').oninput = () => { dirtyModel = true; $('#trialResult').textContent = ''; };
 $('#setupProvider').onchange = e => { fillModel(e.target.value, state.status.config); modelFields(); };
-$('#sameModel').onchange = modelFields;
+$('#sameModel').onchange = () => {
+  if (!sharedModel() && !runnerInput('digest').value) runnerInput('digest').value = runnerInput('memory').value;
+  modelFields();
+};
 $('#rangeSetup').oninput = () => { dirtyRange = true; clearPreview(); rangeFields(); };
 $('#connectSources').onclick = () => go('sources');
 $('#goRange').onclick = () => { go('overview'); $('#setup').open = true; $('#rangeSetup').scrollIntoView({block:'center'}); };
@@ -165,20 +220,36 @@ function checkSettings() {
 $('#saveModels').onclick = async () => {
   checkSettings();
   const provider = $('#setupProvider').value;
-  const digest = $('#setupDigest').value.trim(), main = sharedModel() ? digest : $('#setupMemory').value.trim();
-  const patch = {};
-  if (provider === 'index') {
-    Object.assign(patch, {history_mode:'index', auto_memory:false});
-  } else {
-    if (!digest || !main) return toast(tr('Enter both model choices', '请填写摘要和记忆整理所用的模型'));
-    patch.model_provider = provider;
-    if (provider === 'api') Object.assign(patch, {api_model:main, digest_api_model: sharedModel() ? '' : digest});
-    else Object.assign(patch, {memory_agent_command:main, digest_agent_command: sharedModel() ? '' : digest});
-    if (state.status.config.history_mode === 'index') patch.history_mode = 'new';
+  const cli = provider === 'cli';
+  function selection(stage) {
+    const value = modelInput(stage).value.trim();
+    if (!cli) return {model:value};
+    const agent = runnerInput(stage).value;
+    return agent === 'custom' ? {agent, command:value} : {agent, model:value};
   }
-  await api('/api/config', patch);
+  if (!provider) return;
+  if (provider !== 'index' && state.status.config.auto_memory && dirtyModel &&
+      !confirm(tr('Automatic updates are on. Future runs will use the selected models. Save?',
+                  '自动更新已开启，后续更新将使用本次选择的模型。确认保存？'))) return;
+  const body = {provider};
+  if (provider !== 'index') {
+    body.memory = selection('memory');
+    if (!sharedModel()) body.digest = selection('digest');
+  }
+  if (state.status.model_setup) {
+    await api('/api/model/setup', body);
+  } else {
+    // A previous server may be reading the new frontend from a shared checkout.
+    const main = $('#setupMemory').value.trim(), digest = $('#setupDigest').value.trim();
+    const patch = {model_provider:provider};
+    if (provider !== 'index' && (!main || (!sharedModel() && !digest))) return toast(tr('Enter a model or command', '请填写模型或命令'));
+    if (cli) Object.assign(patch, {memory_agent_command:main, digest_agent_command:sharedModel() ? '' : digest});
+    if (provider === 'api') Object.assign(patch, {api_model:main, digest_api_model:sharedModel() ? '' : digest});
+    if (state.status.config.history_mode === 'index') patch.history_mode = 'new';
+    await api('/api/config', provider === 'index' ? {history_mode:'index',auto_memory:false} : patch);
+  }
   dirtyModel = false;
-  if (patch.history_mode) { dirtyRange = false; clearPreview(); }
+  if (provider === 'index' || state.status.config.history_mode === 'index') { dirtyRange = false; clearPreview(); }
   await load();
   toast(t('Saved'));
 };
@@ -329,12 +400,13 @@ export function render() {
   $('#startGuide').hidden = true;
   $('#digestModel').closest('.field').hidden = $('#settingsForm').elements.model_provider.value !== 'api';
   if (!initialized) {
-    $('#setup').open = !counts.sessions && !counts.memories.active;
+    $('#setup').open = !counts.memories.active && (!counts.sessions || state.status.model_setup?.status === 'unconfigured');
     initialized = true;
     clearPreview();
   }
   if (!dirtyModel) {
-    const provider = c.history_mode === 'index' ? 'index' : !c.memory_agent_command && !c.api_model && state.status.api_base_set ? 'api' : c.model_provider;
+    const provider = c.history_mode === 'index' ? 'index' :
+      state.status.model_setup?.status === 'unconfigured' && !c.digest_agent_command && !c.digest_api_model ? '' : c.model_provider;
     $('#setupProvider').value = provider;
     fillModel(provider, c);
   }
@@ -348,7 +420,8 @@ export function render() {
   }
   rangeFields();
   $('#loadedCount').textContent = tr(`${num(counts.sessions)} indexed sessions`, `本地已索引 ${num(counts.sessions)} 个会话`);
-  const model = c.model_provider === 'api' ? c.digest_api_model || c.api_model : c.memory_agent_command ? 'CLI' : '';
+  const model = c.model_provider === 'api' ? c.api_model :
+    c.memory_agent_command ? runners[state.status.model_setup?.memory_agent] || 'CLI' : '';
   $('#setupSummary').textContent = [c.history_mode === 'index' ? '' : model || t('agent not configured'),
     $('#historyMode option[value="'+c.history_mode+'"]').textContent].filter(Boolean).join(' · ');
   if (q.state === 'paused') $('#runMemory').disabled = true;

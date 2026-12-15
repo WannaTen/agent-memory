@@ -10,7 +10,9 @@
 
 **直接运行** 可在终端设置上述模型环境变量后执行 `python3 app.py`。已有 CLI 用户可以沿用原命令。直接运行不会读取 `.env`。
 
-首次进入「概览 → 引导与处理范围」，选择摘要和长期记忆模型，或选「仅建本地索引」。点击「试用临时示例」可在临时库演示生成与召回，会消耗模型额度。
+**交给智能体安装时**，让它读[部署与接入指南](docs/agent-setup.md)，运行 `python3 amh.py setup --json`。首次配置要先问你用哪个 Code Agent 整理长期记忆、用默认模型还是指定模型、会话摘要是否共用。接入记忆的客户端可以与整理工具不同。
+
+自行配置时打开「概览 → 引导与处理范围」。选择 Hub 检测到的 Codex、Claude Code、Droid，或使用自定义命令、兼容 API、仅建本地索引。检测和保存不调用模型。点击「试用临时示例」可在临时库演示生成与召回，会消耗模型额度。
 
 **新安装只处理各来源首次扫描后的新增消息。** 本地索引会保留已授权来源的历史正文。若希望补录，在概览预览历史范围、项目和调用规模后确认。旧配置沿用原窗口。摘要可暂停、续跑、只重试失败项。工作机可按来源启用长期线索筛选，详见[会话处理指南](docs/processing.md)。
 
@@ -71,7 +73,9 @@ curl --noproxy '*' --get 'http://127.0.0.1:8765/api/recent-work' \
 
 ## 模型命令
 
-在设置中填写可通过标准输入接收提示并返回 JSON 的命令。例如，已安装 Claude CLI 时可以使用以下命令。
+运行 `python3 amh.py setup` 只读查看 **Hub 服务进程** 能找到的工具。部署前用 `--local` 可检查当前终端。检测到命令不代表已登录。默认 Docker 镜像不带这些工具。可在概览选择内置工具，模型名留空表示使用工具默认模型。取消摘要共用后，可以选另一个工具或模型。
+
+自定义命令需通过标准输入接收提示并返回 JSON。例如，已安装 Claude CLI 时可以使用以下命令。
 
 ```text
 claude -p --output-format json --tools "" --no-session-persistence
@@ -119,7 +123,7 @@ codex exec --skip-git-repo-check --ephemeral --sandbox read-only --color never -
 python3 /path/to/agent-memory-hub/amh.py install --url http://127.0.0.1:8765
 ```
 
-它给本机有的 Claude Code、Codex、Droid 各装两个 hook 和一个 `agent-memory` skill，并把 `amh` 命令放进 `~/.local/bin`。
+它给本机有的 Claude Code、Codex、Droid 各装两个 hook 和一个 `agent-memory` skill，并把 `amh` 命令放进 `~/.local/bin`。只接入一个客户端时可指定目标，例如 `python3 amh.py install codex`。安装会提示首次配置该问哪些问题，不替用户选择模型，也不修改 Hub 的模型设置。
 
 skill 也是一个独立的包（`skills/agent-memory/`，里面带着 `amh` 脚本），可以交给 `npx skills` 管理，hooks 仍由 `amh install` 安装，它发现 skill 已经装好就不再另装：
 

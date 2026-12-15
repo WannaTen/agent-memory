@@ -22,6 +22,8 @@ amh forget 编号… --said "用户原话"             # 只在用户明确要�
 
 找不到 `amh` 命令时，用这个 skill 目录下的脚本：`python3 <skill 目录>/scripts/amh.py search …`。提示连不上 hub 时，说明记忆暂时用不了，照常工作，不要反复重试。
 
+仅在受托配置 Hub 时运行 `amh setup --json`。首次配置按 `questions` 问清长期记忆用哪个 Code Agent 和模型、摘要是否共用，等用户确认后再配置。接入客户端时保留已有选择。详见[安装说明](README.md)。
+
 ## 什么时候查
 
 - 简报里只列了标题的条目和当前任务有关：`show` 它。

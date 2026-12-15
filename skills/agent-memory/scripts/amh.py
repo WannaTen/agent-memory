@@ -9,6 +9,7 @@
   amh remember "要记的内容" --said "用户原话"      the user asked to remember something: the hub checks their words and consolidates now
   amh forget 编号… --said "用户原话"             the user asked to forget these memories: they are archived and kept as a lesson
   amh hook [--agent NAME]                      SessionStart / UserPromptSubmit hook (JSON on stdin)
+  amh setup [--json] [--local]                 check model options without changing settings
   amh install [claude codex droid] [--url URL] hooks + agent-memory skill + ~/.local/bin/amh
   amh uninstall [claude codex droid]
   amh status
@@ -275,12 +276,76 @@ def chosen(names) -> dict:
     return {n: t for n, t in all_targets.items() if t["home"].is_dir()}
 
 
+RUNNERS = {"codex": "Codex", "claude": "Claude Code", "droid": "Droid"}
+SETUP_QUESTIONS = [
+    "长期记忆整理由哪个 Code Agent 执行？也可选自定义命令、模型 API 或仅建本地索引。",
+    "使用该工具的默认模型，还是指定模型？API 需填写模型 ID。",
+    "会话摘要是否共用同一工具和模型？如需分开，请指定摘要工具和模型。",
+]
+
+
+def setup_options(url):
+    info = request(url, "/api/model/options", timeout=5)
+    if (not isinstance(info, dict) or info.get("status") not in ("configured", "unconfigured", "index")
+            or not isinstance(info.get("available_agents"), list)
+            or info.get("provider") not in ("api", "cli")
+            or any(not isinstance(info.get(k), str) for k in ("memory_agent", "digest_agent"))):
+        raise HubError("当前 Hub 无法提供模型选项")
+    return info
+
+
+def setup_hint(info):
+    print("接入记忆的客户端与负责长期记忆整理的 Code Agent 可以不同。")
+    if info:
+        detected = [label for key, label in RUNNERS.items() if key in info.get("available_agents", [])]
+        location = "当前进程" if info.get("local") else "Hub 端"
+        print(location + ("检测到 " + "、".join(detected) if detected else "未检测到内置 CLI") + "（未验证登录或额度）")
+        if info["status"] == "index":
+            print("Hub 已选择仅建本地索引，保留现有选择。")
+            return
+        if info["status"] == "configured":
+            cli = info.get("provider") == "cli"
+
+            def label(stage):
+                return RUNNERS.get(info.get(stage + "_agent"), "自定义命令") if cli else "模型 API"
+
+            print(f"Hub 已配置长期记忆整理（{label('memory')}），会话摘要" +
+                  ("与其共用。" if info.get("shared") else f"单独配置（{label('digest')}）。") +
+                  "保留现有设置，变更前先询问用户。")
+            if cli and any(info.get(k) in RUNNERS and info[k] not in info["available_agents"]
+                           for k in ("memory_agent", "digest_agent")):
+                print("已配置的命令在 Hub 的 PATH 中不可见，请核对运行环境。")
+            if not cli and not info.get("api_base_set"):
+                print("Hub 尚未设置 AMH_API_BASE。")
+            return
+    print("首次配置时请先询问用户，已有明确选择就沿用。")
+    for number, question in enumerate(SETUP_QUESTIONS, 1):
+        print(f"{number}. {question}")
+    print("在 Hub「概览 → 引导与处理范围」保存选择。未经确认不调用模型。")
+
+
+def cmd_setup(args):
+    if args.local:
+        if args.url:
+            raise SystemExit("--local 仅检查当前进程，不能同时指定 --url")
+        info = {"local": True, "status": "unknown", "available_agents": [key for key in RUNNERS if shutil.which(key)]}
+    else:
+        info = setup_options(hub_url(args.url))
+    if args.json:
+        info["questions"] = SETUP_QUESTIONS if info["status"] in ("unknown", "unconfigured") else []
+        print(json.dumps(info, ensure_ascii=False))
+    else:
+        setup_hint(info)
+
+
 def cmd_install(args):
     url = hub_url(args.url)
+    info = None
     try:
-        request(url, "/api/recalls?limit=1", timeout=5)
+        info = setup_options(url)
     except HubError as e:
-        print(f"注意：{e}。仍然安装，hub 启动后生效。", file=sys.stderr)
+        print(f"未能检查 Hub 模型配置（请检查连接和版本）：{e}。继续安装客户端。", file=sys.stderr)
+    setup_hint(info)
     cli = write_wrapper()
     CLIENT_CFG.parent.mkdir(parents=True, exist_ok=True)
     CLIENT_CFG.write_text(json.dumps({**client_cfg(), "url": url, "cli": cli}, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
@@ -390,6 +455,10 @@ def main(argv=None):
     common.add_argument("--url", dest="sub_url", help=argparse.SUPPRESS)
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser = lambda *a, _add=sub.add_parser, **k: _add(*a, parents=[common], **k)
+    s = sub.add_parser("setup", help="只读检查 Hub 端可用的 Code Agent 和模型配置状态")
+    s.add_argument("--local", action="store_true", help="部署前仅检查当前进程的 PATH，不连接 Hub")
+    s.add_argument("--json", action="store_true", help="输出结构化选项，供部署智能体读取")
+    s.set_defaults(fn=cmd_setup)
     s = sub.add_parser("search", help="查找记忆和以前的会话")
     s.add_argument("query", nargs="+")
     s.add_argument("--project")

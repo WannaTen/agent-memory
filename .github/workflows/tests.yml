@@ -14,6 +14,8 @@ jobs:
           docker compose up -d --build --wait --wait-timeout 90
           url=http://127.0.0.1:8765
           curl -fsS "$url/api/status" > /dev/null
+          curl -fsS "$url/api/model/options" | jq -e '.status == "unconfigured" and .available_agents == []'
+          curl -fsS -H 'Content-Type: application/json' -d '{"provider":"index"}' "$url/api/model/setup" | jq -e '.status == "index"'
           curl -fsS "$url/workflow.js" | node --input-type=module --check
           curl -fsS "$url/workflow.css" > /dev/null
           curl -fsS "$url/api/memory/progress" > /dev/null
@@ -23,7 +25,9 @@ jobs:
           export AMH_TOKEN="$(openssl rand -hex 32)"
           docker compose up -d --wait --wait-timeout 90
           test "$(curl -s -o /dev/null -w '%{http_code}' "$url/")" = 401
+          test "$(curl -s -o /dev/null -w '%{http_code}' "$url/api/model/options")" = 401
           curl -fsS -u "amh:$AMH_TOKEN" "$url/api/status" > /dev/null
+          curl -fsS -u "amh:$AMH_TOKEN" -H 'Content-Type: application/json' -d '{"provider":"api","memory":{"model":"test-only"}}' "$url/api/model/setup" | jq -e '.status == "configured"'
           curl -fsS -u "amh:$AMH_TOKEN" -H 'Content-Type: application/json' -d '{"auto_memory":false}' "$url/api/config" > /dev/null
   test:
     runs-on: ubuntu-latest

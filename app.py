@@ -16,6 +16,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 import memory as mem
+import model_setup
 import diagnose
 import digest_queue as queue
 import intake
@@ -112,7 +113,12 @@ def status(c):
             "memories": {r[0]: r[1] for r in c.execute("SELECT status, COUNT(*) FROM memories GROUP BY status")},
         },
         "latest": one("SELECT MAX(updated_at) FROM sessions"),
-        "version": "0.2.0",
+        "version": "0.2.1",
+        "model_setup": {
+            **model_setup.options(cfg),
+            "memory": model_setup.describe(cfg["memory_agent_command"]),
+            "digest": model_setup.describe(cfg["digest_agent_command"]),
+        },
         "job": dict(pipeline.JOB),
         "digest_queue": queue.snapshot(c),
         "batches": [dict(r) for r in c.execute("SELECT id, kind, trigger, started_at, finished_at, status, stats, error FROM batches ORDER BY id DESC LIMIT 8")],
@@ -292,6 +298,7 @@ class Handler(BaseHTTPRequestHandler):
             "/api/recent-work": lambda: with_conn(lambda c: recent_work.list_work(
                 c, q.get("days", "7"), q.get("project", ""), q.get("q", ""), q.get("limit", "20"))),
             "/api/status": lambda: with_conn(status),
+            "/api/model/options": lambda: model_setup.options(config()),
             "/api/memory/progress": lambda: with_conn(lambda c: {"job": dict(pipeline.JOB), "digest_queue": queue.snapshot(c)}),
             "/api/sessions": lambda: with_conn(lambda c: sessions(c, q.get("q", "").strip(), min(500, int(q.get("limit") or 100)))),
             "/api/session": lambda: with_conn(lambda c: session_detail(c, q.get("id", ""))),
@@ -333,10 +340,13 @@ class Handler(BaseHTTPRequestHandler):
         desktop = (TOKEN and os.getenv("AMH_DESKTOP") == "1"
                    and self.headers.get("Host", "").split(":")[0] in ("localhost", "127.0.0.1")
                    and not any(k.lower().startswith(("forwarded", "x-forwarded-")) for k in self.headers))
-        if self.path in ("/api/config", "/api/model/test", "/api/demo", "/api/session/action", "/api/history/preview") and not (self.local_request() or desktop):
+        if self.path in ("/api/config", "/api/model/setup", "/api/model/test", "/api/demo",
+                         "/api/session/action", "/api/history/preview") and not (self.local_request() or desktop):
             return self.reply({"error": "Edit configuration on the Hub via localhost"}, 403)
         body = self.body()
         routes = {
+            "/api/model/setup": lambda: edit_settings(
+                lambda: model_setup.options(configure(model_setup.settings(config(), body)))),
             "/api/model/test": lambda: onboarding.try_model(config()),
             "/api/demo": lambda: onboarding.try_model(config(), demo=True),
             "/api/run": lambda: scan(),

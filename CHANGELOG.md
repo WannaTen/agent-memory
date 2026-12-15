@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.1 · 2026-12-15
+
+- Added `amh setup --json` and installer prompts for the memory agent, model and summary preferences. Existing configurations and local indexing choices are preserved.
+- Added Hub-side CLI detection and explicit selections for Codex, Claude Code, Droid, trusted commands and compatible APIs. Installing a client hook never selects a model.
+- Added stage-specific feedback for model tests. Detection and saving do not invoke models.
+
 ## 0.2.0 · 2026-12-15
 
 - Added local history previews, per-message boundaries and optional project limits. New stores default to new messages. Upgrades retain existing settings.

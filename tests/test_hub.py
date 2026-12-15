@@ -281,11 +281,24 @@ class RequestGuardTest(Base):
 
     @patch.object(app, "TOKEN", "demo")
     def test_login_required(self):
-        for route in ("/", "/api/status", "/api/config"):
+        for route in ("/", "/api/status", "/api/config", "/api/model/options"):
             self.assertEqual(self.request("GET", route), 401)
             self.assertEqual(self.request("GET", route, Authorization="Basic invalid"), 401)
         self.assertEqual(self.request("POST", "/api/run", "{}", Content_Type="application/json"), 401)
         self.assertEqual(self.request("GET", "/api/status", Authorization="Basic YW1oOmRlbW8="), 200)
+
+    def test_model_selection_is_local_and_atomic(self):
+        body = '{"provider":"api","memory":{"model":"main"},"digest":{"model":"quick"}}'
+        headers = {"Content_Type":"application/json"}
+        with patch.object(app, "TOKEN", "demo"):
+            self.assertEqual(self.request("POST", "/api/model/setup", body, **headers), 401)
+            self.assertEqual(self.request("POST", "/api/model/setup", body, Host="192.0.2.10",
+                                          Authorization="Basic YW1oOmRlbW8=", **headers), 403)
+        self.assertEqual(self.request("POST", "/api/model/setup", body, **headers), 200)
+        saved = store.config()
+        self.assertEqual((saved["api_model"], saved["digest_api_model"]), ("main", "quick"))
+        self.assertEqual(self.request("POST", "/api/model/setup", body.replace("quick", ""), **headers), 400)
+        self.assertEqual(store.config(), saved)
 
     @patch.object(app, "LOCAL_FORWARDER", None)
     def test_remote_denied_without_token(self):
