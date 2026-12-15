@@ -30,6 +30,8 @@ GENERIC_MAP = {
     "cwd": "cwd|working_directory|project_path",
     "title": "title|summary",
     "records": "messages|events|items",
+    "parent": "parent_session_id|parentSessionId|parent_thread_id|parentThreadId",
+    "relation": "session_type|sessionType|agent_type",
 }
 
 ROLE_ALIASES = {"human": "user", "ai": "assistant", "model": "assistant", "bot": "assistant"}
@@ -237,6 +239,19 @@ HANDLERS = {
 }
 
 
+def relation_meta(meta, obj, mapping):
+    # Only structured session metadata can classify a whole session. A message's
+    # parent UUID or a title containing "subtask" is not a parent session.
+    parent = pick(obj, mapping.get("parent"))
+    relation = str(pick(obj, mapping.get("relation")) or "").lower()
+    if parent or obj.get("is_subagent") is True or relation in ("subagent", "subtask", "delegated"):
+        meta["relation"] = "delegated"
+        if parent:
+            meta["parent_ref"] = clip(str(parent), 256)
+    elif relation in ("automation", "scheduled", "heartbeat"):
+        meta["relation"] = "automation"
+
+
 def parse_record(kind: str, obj: dict, state: dict, trim: dict, mapping: dict | None = None):
     """Return (meta, events, ts) for one raw record. Events are trimmed and redacted.
 
@@ -245,6 +260,8 @@ def parse_record(kind: str, obj: dict, state: dict, trim: dict, mapping: dict | 
     """
     mapping = mapping or GENERIC_MAP
     meta, events = HANDLERS[kind](obj, state, trim, mapping)
+    if kind in ("jsonl", "json", "command", "droid", "devin", "claude"):
+        relation_meta(meta, obj, mapping)
     ts = norm_ts(pick(obj, mapping.get("ts") or GENERIC_MAP["ts"]))
     out = []
     for k, role, body in events:

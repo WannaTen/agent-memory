@@ -6,6 +6,8 @@
 | `imports.py` | 读取 Claude Code / Codex 自己的记忆文件，切成导入单元 |
 | `store.py` | 配置、SQLite schema、按 cursor 增量扫描各类 source |
 | `memory.py` | 记忆核心，不调用模型：校验并执行操作、证据、版本、生命周期、整理、用户操作 |
+| `intake.py` | 来源边界、处理策略、未处理消息区间、历史预览 |
+| `digest_queue.py` | 持久化摘要队列、暂停与恢复、错误隔离和重试 |
 | `pipeline.py` | 调用模型的步骤（摘要、合并、整理、汇总）和后台任务 |
 | `agent.py` | 调用模型命令并解析 JSON |
 | `diagnose.py` | 溯源，不调用模型：一句话从会话、摘要、合并批次到记忆的经过，或一条记忆的来源和变化 |
@@ -17,7 +19,7 @@
 | `skills/agent-memory/` | 独立的 skill 包，可以用 `npx skills` 安装：`SKILL.md` 和 agent 端命令 `scripts/amh.py`（只用标准库，经 HTTP 调用 hub：hook 处理、`search` / `show` / `flag`、安装 hooks） |
 | `amh.py` | 指向 `skills/agent-memory/scripts/amh.py` 的快捷入口 |
 | `app.py` | HTTP API 与后台定时扫描 |
-| `web/index.html` | 单页 UI |
+| `web/index.html` | 单页 UI，按服务端能力加载 `workflow.js` 与 `workflow.css` |
 
 ## Source kinds
 
@@ -51,7 +53,7 @@
 
 表结构和记忆的更新、压缩、删除规则见 [docs/memory-design.md](docs/memory-design.md)。要点：
 
-- `sessions.last_seq` / `digested_seq`：摘要进度，按记录序号（JSONL 行号）记录。Rebuild index 不会清掉这个进度。
+- `sessions.last_seq` / `digested_seq`：摘要进度，按记录序号（JSONL 行号）记录。重建索引保留进度。选定历史范围时以 `session_intake.covered` 的已处理区间为准。
 - `events`：只存裁剪后的正文和当时的工作目录，不存原始记录；需要追溯时用 `source_path` 加行号回到原文件。
 - `sessions.cwd` / `project`：会话的启动目录及其项目。摘要各自记录归属项目（`digests.project`）和涉及的项目（`digests.projects`）。
 - `evidence`、`memory_versions`：只追加，每条记忆可以追溯到具体会话的行号范围和原话。

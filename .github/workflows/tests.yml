@@ -14,6 +14,10 @@ jobs:
           docker compose up -d --build --wait --wait-timeout 90
           url=http://127.0.0.1:8765
           curl -fsS "$url/api/status" > /dev/null
+          curl -fsS "$url/workflow.js" | node --input-type=module --check
+          curl -fsS "$url/workflow.css" > /dev/null
+          curl -fsS "$url/api/memory/progress" > /dev/null
+          curl -fsS -H 'Content-Type: application/json' -d '{"history_mode":"new"}' "$url/api/history/preview" > /dev/null
           curl -fsS -H 'Content-Type: application/json' -d '{"auto_memory":false}' "$url/api/config" > /dev/null
           test "$(curl -s -H 'X-Forwarded-For: 192.0.2.1' -o /dev/null -w '%{http_code}' "$url/")" = 403
           export AMH_TOKEN="$(openssl rand -hex 32)"

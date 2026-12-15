@@ -5,7 +5,7 @@ WORKDIR /opt/amh
 COPY *.py LICENSE ./
 COPY docs/memory-policy.md docs/
 COPY examples/sessions/ examples/sessions/
-COPY web/index.html web/
+COPY web/index.html web/workflow.js web/workflow.css web/
 COPY skills/agent-memory/ skills/agent-memory/
 USER amh
 EXPOSE 8765

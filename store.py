@@ -10,11 +10,13 @@ import shlex
 import sqlite3
 import subprocess
 import threading
+import tempfile
 import time
 from pathlib import Path
 
-from adapters import GENERIC_MAP, TRIM_DEFAULT, clip, norm_ts, now_iso, parse_record, pick, redact
+from adapters import GENERIC_MAP, TRIM_DEFAULT, clip, norm_ts, now_iso, parse_record, pick, redact, relation_meta
 from imports import UNIT_READERS
+import intake
 
 ROOT = Path(__file__).resolve().parent
 DATA = Path(os.environ.get("AMH_DATA") or ROOT / "data")
@@ -48,6 +50,8 @@ PROJECT_INSTRUCTION_FILES = ("CLAUDE.md", "CLAUDE.local.md", "AGENTS.md")
 # Thresholds of the memory pipeline; see docs/memory-design.md.
 PIPELINE_DEFAULT = {
     "digest_idle_minutes": 60,          # a session is digested once it has been idle this long
+    "digest_batch_sessions": 8,        # bound failure isolation and model response size
+    "digest_run_batches": 30,          # model calls per run, including retries; 0 = unlimited
     "digest_min_user_messages": 2,      # shorter sessions are skipped
     "digest_context_chars": 60000,      # per digest call; longer pending content is digested early in chunks
     "consolidate_context_chars": 80000,  # inputs per consolidation call
@@ -84,6 +88,9 @@ DEFAULT = {
     "memory_agent_command": "",
     "model_provider": "cli",
     "api_model": "",
+    "digest_api_model": "",
+    "history_mode": "new",
+    "history_projects": [],
     "memory_rules": "",
     "source_rules": {},
     "digest_instructions": "",
@@ -113,7 +120,7 @@ INT_SETTINGS = [("scan_interval_minutes", 1), ("memory_agent_timeout_seconds", 1
 INT_TRIM = [("message_chars", 200), ("tool_call_chars", 0), ("tool_error_chars", 0)]
 NESTED = ("trim", "pipeline", "recall", "memory_policies", "sources")
 
-SCHEMA = """
+SCHEMA = intake.SCHEMA + """
 CREATE TABLE IF NOT EXISTS source_snapshots(source TEXT PRIMARY KEY, fingerprint TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY, source TEXT, source_path TEXT, project TEXT, cwd TEXT, title TEXT,
   started_at TEXT, updated_at TEXT, event_count INTEGER DEFAULT 0, last_seq INTEGER DEFAULT -1, digested_seq INTEGER DEFAULT -1);
@@ -151,6 +158,7 @@ CREATE TABLE IF NOT EXISTS recalls(id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT
   query TEXT, memory_id TEXT);
 CREATE INDEX IF NOT EXISTS event_session ON events(session_id, seq, sub);
 CREATE INDEX IF NOT EXISTS session_updated ON sessions(updated_at);
+CREATE INDEX IF NOT EXISTS digest_by_session ON digests(session_id, to_seq);
 CREATE INDEX IF NOT EXISTS digest_pending ON digests(consumed_at, session_id);
 CREATE INDEX IF NOT EXISTS memory_scope ON memories(status, scope);
 CREATE INDEX IF NOT EXISTS evidence_ref ON evidence(ref);
@@ -159,6 +167,7 @@ CREATE INDEX IF NOT EXISTS recall_session ON recalls(session_id, at);
 """
 
 SCAN_LOCK = threading.Lock()
+CONFIG_LOCK = threading.RLock()
 
 
 def _int(v, default, lo):
@@ -185,6 +194,8 @@ def normalize(raw: dict) -> dict:
         cfg[k] = str(cfg[k] or "")
     cfg["model_provider"] = "api" if raw.get("model_provider") == "api" else "cli"
     cfg["api_model"] = str(raw.get("api_model") or "").strip()
+    cfg["digest_api_model"] = str(raw.get("digest_api_model") or "").strip()
+    cfg.update(intake.history_settings(raw))
     cfg["memory_rules"] = str(raw.get("memory_rules") or "").strip()
     rules = raw.get("source_rules")
     cfg["source_rules"] = {k: v.strip() for k, v in rules.items() if isinstance(v, str) and v.strip()} if isinstance(rules, dict) else {}
@@ -195,6 +206,7 @@ def normalize(raw: dict) -> dict:
     for k, lo in INT_TRIM:
         cfg["trim"][k] = _int(cfg["trim"][k], TRIM_DEFAULT[k], lo)
     cfg["pipeline"] = _ints(raw.get("pipeline"), PIPELINE_DEFAULT)
+    cfg["pipeline"]["digest_batch_sessions"] = max(1, min(cfg["pipeline"]["digest_batch_sessions"], 64))
     cfg["recall"] = _ints(raw.get("recall"), RECALL_DEFAULT)
     skip = (raw.get("recall") or {}).get("skip_prompts") if isinstance(raw.get("recall"), dict) else None
     cfg["recall"]["skip_prompts"] = [str(x) for x in skip if str(x).strip()] if isinstance(skip, list) else list(SKIP_PROMPTS)
@@ -221,7 +233,9 @@ def clean_instruction_file(f):
 def config() -> dict:
     DATA.mkdir(parents=True, exist_ok=True)
     if not CFG.exists():
-        save_config(DEFAULT)
+        with CONFIG_LOCK:
+            if not CFG.exists():
+                save_config(DEFAULT)
     try:
         raw = json.loads(CFG.read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -231,10 +245,19 @@ def config() -> dict:
 
 def save_config(cfg: dict):
     DATA.mkdir(parents=True, exist_ok=True)
-    CFG.write_text(json.dumps(normalize(cfg), ensure_ascii=False, indent=2), encoding="utf-8")
+    normalized = normalize(cfg)
+    with CONFIG_LOCK:
+        with tempfile.NamedTemporaryFile(dir=DATA, mode="w", encoding="utf-8", delete=False) as tmp:
+            json.dump(normalized, tmp, ensure_ascii=False, indent=2)
+        os.replace(tmp.name, CFG)
 
 
 def update_config(patch: dict) -> dict:
+    with CONFIG_LOCK:
+        return _update_config(patch)
+
+
+def _update_config(patch: dict) -> dict:
     """Apply a partial config. A source spec replaces the old one; a null spec deletes it.
     memory_policies is replaced as a whole; trim and pipeline are merged."""
     cfg = config()
@@ -256,6 +279,10 @@ def update_config(patch: dict) -> dict:
             cfg[k].update(v)
         elif k in DEFAULT:
             cfg[k] = v
+    if cfg.get("history_mode") == "recent" and _int(cfg.get("summarize_since_days"), 0, 0) <= 0:
+        raise ValueError("最近时间范围至少为 1 天")
+    if not isinstance(cfg["sources"], dict) or any(s.get("processing", "auto") not in intake.SOURCE_ACTIONS for s in cfg["sources"].values()):
+        raise ValueError("无效的来源处理方式")
     save_config(cfg)
     return config()
 
@@ -271,6 +298,7 @@ def conn() -> sqlite3.Connection:
         c.close()
         raise RuntimeError(f"{DB} 是旧版数据库，请删除后重新扫描")
     for table, column, kind in (("events", "cwd", "TEXT"), ("digests", "projects", "TEXT"), ("digests", "consumed_batch", "INTEGER"),
+                                ("digests", "memory_eligible", "INTEGER NOT NULL DEFAULT 1"),
                                 ("memories", "certainty", "TEXT"), ("memories", "reviewed_at", "TEXT"), ("memories", "aliases", "TEXT"), ("memories", "applies", "TEXT"), ("memories", "topic", "TEXT"),
                                 ("memories", "also_projects", "TEXT"), ("batches", "output", "TEXT"),
                                 ("batches", "trace", "TEXT")):
@@ -301,6 +329,8 @@ def drop_session(c, key):
     """Remove a session's index rows so it can be rebuilt; digests and evidence are history and stay."""
     c.execute("DELETE FROM events WHERE session_id=?", (key,))
     c.execute("DELETE FROM sessions WHERE id=?", (key,))
+    c.execute("UPDATE session_intake SET covered=NULL WHERE session_id=?", (key,))
+    c.execute("DELETE FROM digest_failures WHERE session_id=?", (key,))
 
 
 # Directory names that say what a folder is for, not which project it belongs to.
@@ -413,6 +443,7 @@ def refresh_session(c, key, source, source_path, meta, fallback_project, fallbac
     old = c.execute("SELECT * FROM sessions WHERE id=?", (key,)).fetchone()
     if not count and not old:
         return
+    intake.record_relation(c, key, meta)
     old = dict(old) if old else {}
     cwd = launch_cwd(c, key) or str(old.get("cwd") or meta.get("cwd") or "")
     title = meta.get("title") or (old.get("title") if not str(old.get("title") or "").startswith("<") else "")
@@ -522,6 +553,7 @@ def scan_json_file(c, source, root, path, trim, mapping, stats):
     records = data if isinstance(data, list) else pick_records(data, mapping)
     meta, state = {}, {}
     if isinstance(data, dict):
+        relation_meta(meta, data, mapping)
         meta.update({k: str(v) for k in ("cwd", "title") if (v := pick(data, mapping.get(k)))})
     c.execute("DELETE FROM events WHERE session_id=?", (key,))
     for i, obj in enumerate(records):
@@ -622,11 +654,13 @@ def scan_devin(c, source, path, trim, stats):
             if is_forgotten(c, key):
                 continue
             meta = {k: s[k] for k in ("title", "cwd") if k in sk and s[k]}
+            relation_meta(meta, dict(s), GENERIC_MAP)
             for i, n in enumerate(db.execute("SELECT * FROM message_nodes WHERE session_id=? ORDER BY rowid", (sid,))):
                 nk = n.keys()
                 raw = n["chat_message"] if "chat_message" in nk else json.dumps(dict(n))
                 o = loads_dict(raw) or {"content": raw}
-                _, events, ts = parse_record("devin", o, {}, trim)
+                m, events, ts = parse_record("devin", o, {}, trim)
+                meta.update(m)
                 add_events(c, key, i, events, ts or norm_ts(n["created_at"] if "created_at" in nk else ""), meta.get("cwd"))
                 stats["events"] += len(events)
             refresh_session(c, key, source, path, meta, source, norm_ts(mtime))
@@ -791,10 +825,14 @@ def scan(reindex: bool = False) -> dict:
                     fingerprint = source_fingerprint(spec, cfg["trim"])
                     previous = c.execute("SELECT fingerprint FROM source_snapshots WHERE source=?", (name,)).fetchone()
                     if not reindex and fingerprint is not None and previous and previous[0] == fingerprint:
+                        intake.connect_source(c, name, spec)
+                        c.commit()
                         stats["unchanged_sources"] += 1
                         continue
                     errors_before = len(stats["errors"])
                     scan_source(c, name, spec, cfg["trim"], stats)
+                    if len(stats["errors"]) == errors_before:
+                        intake.connect_source(c, name, spec)
                     if fingerprint is not None and len(stats["errors"]) == errors_before:
                         c.execute("INSERT OR REPLACE INTO source_snapshots VALUES(?,?)", (name, fingerprint))
                 except Exception as e:

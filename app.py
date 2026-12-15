@@ -6,7 +6,6 @@ import base64
 import hmac
 import ipaddress
 import json
-from model_api import target as model_target
 import os
 import socket
 import sys
@@ -18,12 +17,15 @@ from urllib.parse import parse_qs, urlsplit
 
 import memory as mem
 import diagnose
+import digest_queue as queue
+import intake
 import forget
 import pipeline
 import onboarding
 import recall
 import recent_work
 import remember
+from model_api import target as model_target
 from store import ROOT, config, conn, instruction_docs, scan, update_config
 
 WEB = ROOT / "web" / "index.html"
@@ -104,13 +106,15 @@ def status(c):
             "digests": one("SELECT COUNT(*) FROM digests"),
             "to_digest": len(eligible),
             "in_progress": waiting,
-            "inputs": len(pipeline.pending_inputs(c)),
+            "inputs": len(pipeline.pending_inputs(c, cfg)),
             "imports": one("SELECT COUNT(*) FROM imports WHERE removed_at IS NULL"),
             "proposals": one("SELECT COUNT(*) FROM proposals WHERE status='pending'"),
             "memories": {r[0]: r[1] for r in c.execute("SELECT status, COUNT(*) FROM memories GROUP BY status")},
         },
         "latest": one("SELECT MAX(updated_at) FROM sessions"),
-        "job": pipeline.JOB,
+        "version": "0.2.0",
+        "job": dict(pipeline.JOB),
+        "digest_queue": queue.snapshot(c),
         "batches": [dict(r) for r in c.execute("SELECT id, kind, trigger, started_at, finished_at, status, stats, error FROM batches ORDER BY id DESC LIMIT 8")],
         "digests": [dict(r) for r in c.execute("""SELECT d.id, d.session_id, d.project, d.body, d.ts_end, s.title FROM digests d
                                                   LEFT JOIN sessions s ON s.id=d.session_id ORDER BY d.id DESC LIMIT 5""")],
@@ -122,11 +126,20 @@ def status(c):
 
 
 def sessions(c, q: str, limit: int):
-    sql, args = "SELECT * FROM sessions", []
+    sql, args = intake.SESSION_SQL, []
     if q:
-        sql += " WHERE source LIKE ? OR project LIKE ? OR title LIKE ? OR cwd LIKE ?"
+        sql += " WHERE s.source LIKE ? OR s.project LIKE ? OR s.title LIKE ? OR s.cwd LIKE ?"
         args = [f"%{q}%"] * 4
-    return [dict(r) for r in c.execute(sql + " ORDER BY updated_at DESC LIMIT ?", args + [limit])]
+    rows = c.execute(sql + " ORDER BY s.updated_at DESC LIMIT ?", args + [limit])
+    output = []
+    for session in intake.plan(c, config(), rows=rows):
+        if session["decision"] == "done" and not c.execute(
+                "SELECT 1 FROM digests WHERE session_id=? LIMIT 1", (session["id"],)).fetchone():
+            session["decision"] = "skipped"
+        for field in ("source_identity", "ranges", "covered"):
+            session.pop(field, None)
+        output.append(session)
+    return output
 
 
 def session_detail(c, sid: str):
@@ -145,6 +158,60 @@ def remember_request(body):
 def proposals(c):
     return [dict(r) for r in c.execute("""SELECT p.*, m.title, m.content, m.scope FROM proposals p JOIN memories m ON m.id=p.memory_id
                                           WHERE p.status='pending' ORDER BY p.id""")]
+
+
+def history_preview(c, body):
+    cfg = config()
+    patch = {k: v for k, v in body.items() if k in ("history_mode", "history_projects", "summarize_since_days")}
+    if "summarize_since_days" in patch:
+        patch["summarize_since_days"] = int(patch["summarize_since_days"])
+    cfg.update(patch)
+    cfg.update(intake.history_settings(cfg))
+    if cfg["history_mode"] == "recent" and cfg["summarize_since_days"] <= 0:
+        raise ValueError("请选择有效天数")
+    return intake.preview(c, cfg)
+
+
+def edit_settings(fn):
+    # Avoid a configuration change racing a model call, or a re-index destroying its inputs.
+    if not pipeline.JOB_LOCK.acquire(blocking=False):
+        raise ValueError("记忆更新中，请在本批结束后再修改处理范围")
+    try:
+        return fn()
+    finally:
+        pipeline.JOB_LOCK.release()
+
+
+def launch(trigger):
+    if trigger not in ("manual", "resume", "retry"):
+        raise ValueError("无效的摘要操作")
+    if pipeline.JOB_LOCK.locked():
+        return {"started": False, "reason": "running"}
+    cfg = config()
+    if cfg["history_mode"] == "index":
+        return {"started": False, "reason": "index"}
+    if not model_target(cfg):
+        return {"started": False, "reason": "model"}
+    run = with_conn(queue.state)
+    if run.get("state") == "paused" and trigger != "resume":
+        return {"started": False, "reason": "paused"}
+    if not pipeline.has_pending_work(cfg, trigger):
+        return {"started": False, "reason": "unchanged"}
+    return {"started": pipeline.start_pipeline(trigger)}
+
+
+def configure(body):
+    previous = config()
+    new = update_config(body)
+    if queue.policy_id(previous) != queue.policy_id(new):
+        with_conn(queue.reset, commit=True)
+    return new
+
+
+def override(c, body):
+    result = intake.set_action(c, body.get("id"), body.get("action"))
+    queue.reset(c)
+    return result
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -225,6 +292,7 @@ class Handler(BaseHTTPRequestHandler):
             "/api/recent-work": lambda: with_conn(lambda c: recent_work.list_work(
                 c, q.get("days", "7"), q.get("project", ""), q.get("q", ""), q.get("limit", "20"))),
             "/api/status": lambda: with_conn(status),
+            "/api/memory/progress": lambda: with_conn(lambda c: {"job": dict(pipeline.JOB), "digest_queue": queue.snapshot(c)}),
             "/api/sessions": lambda: with_conn(lambda c: sessions(c, q.get("q", "").strip(), min(500, int(q.get("limit") or 100)))),
             "/api/session": lambda: with_conn(lambda c: session_detail(c, q.get("id", ""))),
             "/api/memories": lambda: with_conn(lambda c: mem.list_memories(c, config(), q.get("status", "active"), q.get("q", "").strip(),
@@ -241,6 +309,9 @@ class Handler(BaseHTTPRequestHandler):
         }
         if url.path == "/":
             return self.reply(WEB.read_bytes(), ctype="text/html")
+        if url.path in ("/workflow.js", "/workflow.css"):
+            mime = "text/javascript" if url.path.endswith(".js") else "text/css"
+            return self.reply((WEB.parent / url.path[1:]).read_bytes(), ctype=mime)
         if url.path == "/api/memories/export":
             return self.reply(with_conn(lambda c: mem.export_markdown(c, q.get("scope", "").strip())).encode(), ctype="text/markdown")
         if url.path in routes:
@@ -262,20 +333,20 @@ class Handler(BaseHTTPRequestHandler):
         desktop = (TOKEN and os.getenv("AMH_DESKTOP") == "1"
                    and self.headers.get("Host", "").split(":")[0] in ("localhost", "127.0.0.1")
                    and not any(k.lower().startswith(("forwarded", "x-forwarded-")) for k in self.headers))
-        if self.path in ("/api/config", "/api/model/test", "/api/demo") and not (self.local_request() or desktop):
+        if self.path in ("/api/config", "/api/model/test", "/api/demo", "/api/session/action", "/api/history/preview") and not (self.local_request() or desktop):
             return self.reply({"error": "Edit configuration on the Hub via localhost"}, 403)
         body = self.body()
         routes = {
             "/api/model/test": lambda: onboarding.try_model(config()),
             "/api/demo": lambda: onboarding.try_model(config(), demo=True),
             "/api/run": lambda: scan(),
-            "/api/reindex": lambda: scan(reindex=True),
-            "/api/redigest": lambda: with_conn(lambda c: {"ok": False, "error": "记忆流水线正在运行"} if pipeline.JOB["running"]
-                                               else pipeline.redigest(c, config()), commit=True),
-            "/api/config": lambda: update_config(body),
-            "/api/memory/run": lambda: ({"started": False, "reason": "running"} if pipeline.JOB["running"] else
-                                        {"started": pipeline.start_pipeline("manual")} if pipeline.has_pending_work() else
-                                        {"started": False, "reason": "unchanged"}),
+            "/api/reindex": lambda: edit_settings(lambda: scan(reindex=True)),
+            "/api/redigest": lambda: edit_settings(lambda: with_conn(lambda c: pipeline.redigest(c, config()), commit=True)),
+            "/api/config": lambda: edit_settings(lambda: configure(body)),
+            "/api/history/preview": lambda: with_conn(lambda c: history_preview(c, body)),
+            "/api/session/action": lambda: edit_settings(lambda: with_conn(lambda c: override(c, body), commit=True)),
+            "/api/memory/run": lambda: launch(body.get("mode", "manual")),
+            "/api/memory/pause": lambda: with_conn(queue.request_pause),
             "/api/memory/action": lambda: with_conn(lambda c: mem.user_action(c, body.get("id"), body.get("action"), body.get("title"),
                                                                               body.get("content")) or {"ok": True}, commit=True),
             "/api/memory/forget-deleted": lambda: with_conn(lambda c: mem.forget_deleted(c, str(body.get("id") or "")) or {"ok": True}, commit=True),
@@ -285,7 +356,7 @@ class Handler(BaseHTTPRequestHandler):
             "/api/forget": lambda: with_conn(lambda c: forget.forget(c, config(), body), commit=True),
             "/api/trace": lambda: with_conn(lambda c: {"text": diagnose.trace(c, config(), str(body.get("query") or ""))}),
             "/api/recall": lambda: with_conn(lambda c: recall.call(c, config(), body), commit=True),
-            "/api/session/delete": lambda: with_conn(lambda c: {"ok": True, **mem.delete_session(c, str(body.get("id") or ""))}, commit=True),
+            "/api/session/delete": lambda: edit_settings(lambda: with_conn(lambda c: {"ok": True, **mem.delete_session(c, str(body.get("id") or ""))}, commit=True)),
         }
         if self.path in routes:
             return self.call(routes[self.path])
@@ -311,7 +382,7 @@ def scan_loop():
 
 
 if __name__ == "__main__":
-    conn().close()
+    with_conn(queue.recover)
     threading.Thread(target=scan_loop, daemon=True).start()
     host, port = os.getenv("HOST", "127.0.0.1"), int(os.getenv("PORT", "8765"))
     if not TOKEN and host not in ("127.0.0.1", "localhost"):

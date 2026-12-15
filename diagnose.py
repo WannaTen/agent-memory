@@ -17,6 +17,7 @@ import re
 
 import memory as mem
 import pipeline
+import intake
 import recall
 import remember
 from adapters import clip, now_iso
@@ -163,8 +164,17 @@ def trace_statement(c, cfg, event) -> tuple[list[str], str]:
                      + (f"，批次 {r['batch_id']}" if r["batch_id"] else "") + f"）：{remember.describe(c, r)}")
 
     # 1. digest
-    if seq > s["digested_seq"]:
-        why = undigested_reason(c, cfg, s, seq)
+    row = c.execute(intake.SESSION_SQL + " WHERE s.id=?", (s["id"],)).fetchone()
+    planned = next(intake.plan(c, cfg, rows=[row]))
+    if not any(lo <= seq <= hi for lo, hi in intake.intervals(planned)):
+        blocked = {"delegated": "委派子任务仅索引", "routine": "仅处理含长期信号的会话，本段没有命中", "relay": "没有直接用户消息", "automation": "自动任务仅索引",
+                   "project": "项目未选中", "index": "当前只建索引", "source": "来源仅索引", "override": "会话仅索引",
+                   "disabled": "来源未开启", "baseline": "首次扫描尚未完成", "history": "不在选定历史范围",
+                   "failed": "摘要失败，可在概览重试"}
+        why = blocked.get(planned["decision"])
+        if not intake.allowed(planned, cfg["history_mode"], intake.cutoff_at(cfg, now_iso()), seq, event["ts"]):
+            why = why or "此消息在本次历史范围以外"
+        why = why or undigested_reason(c, cfg, s, seq)
         lines.append(f"1 摘要 · 还没摘要到这一行：{why}" if requests else f"1 摘要 ✗ 还没摘要到这一行：{why}")
         if requests:
             return memories_step(c, s, seq, said, lines, handled_by(c, requests))
@@ -188,6 +198,10 @@ def trace_statement(c, cfg, event) -> tuple[list[str], str]:
         return lines, "断在摘要：写摘要的模型没有把这句话写进去，合并环节看不到它。"
 
     # 2. consolidation
+    if not d["memory_eligible"]:
+        return lines, "仅保留摘要，未进入长期记忆整理。"
+    if not d["consumed_at"] and not intake.digest_allowed(c, cfg, d):
+        return lines, "当前处理范围不允许将此摘要用于长期记忆。"
     found = digest_batches(c, d)
     if not d["consumed_at"] and not found:
         n = len(pipeline.pending_inputs(c))

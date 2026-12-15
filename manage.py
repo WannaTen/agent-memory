@@ -45,14 +45,15 @@ def main(argv=None) -> int:
     s.add_argument("scope", help="global 或 project:<名字>")
     check = sub.add_parser("evaluate", help="只读运行本地 JSON 召回评测，不调用模型")
     check.add_argument("file", type=Path)
-    sub.add_parser("duplicates", help="只读列出可能跨项目重复的记忆编号")
+    dup = sub.add_parser("duplicates", help="只读列出可能重复的记忆编号")
+    dup.add_argument("--within-project", action="store_true", help="改为比较同一项目内的条目，仅列出候选，不自动合并")
     args = p.parse_args(argv)
     if args.cmd in ("evaluate", "duplicates"):
         db = sqlite3.connect(DB.resolve().as_uri() + "?mode=ro", uri=True)
         db.row_factory = sqlite3.Row
         try:
             if args.cmd == "duplicates":
-                for score, a, b in quality.duplicates(db):
+                for score, a, b in quality.duplicates(db, within_project=args.within_project):
                     print(f"{score:.2f} {a} {b}")
                 return 0
             cfg = normalize(json.loads(CFG.read_text()) if CFG.exists() else {})

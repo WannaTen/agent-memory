@@ -30,7 +30,7 @@ def try_model(cfg, demo=False):
                 if result.get("ok") is not True:
                     raise ValueError("模型未返回指定 JSON / Unexpected model response")
             return {"ok": True}
-        fields = ("model_provider", "api_model", "memory_agent_command", "digest_agent_command")
+        fields = ("model_provider", "api_model", "digest_api_model", "memory_agent_command", "digest_agent_command")
         proc = subprocess.run([sys.executable, str(Path(__file__).resolve())],
                               env={**os.environ, "AMH_RECALL": "off"},
                               input=json.dumps({k: cfg[k] for k in fields}), text=True,
@@ -49,7 +49,7 @@ def preview(settings):
     import recall
     import store
 
-    store.save_config({**settings, "sources": {"demo": {"kind": "jsonl", "enabled": True,
+    store.save_config({**settings, "history_mode": "all", "sources": {"demo": {"kind": "jsonl", "enabled": True,
                                   "path": str(store.ROOT / "examples/sessions")}},
                        "pipeline": {"digest_idle_minutes": 0}, "summarize_since_days": 0,
                        "memory_agent_timeout_seconds": 60})

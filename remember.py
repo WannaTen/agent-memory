@@ -10,13 +10,14 @@ and the user decides.
 from __future__ import annotations
 
 import json
-from model_api import target as model_target
 import threading
 
 import memory as mem
 import pipeline
+import intake
 from paseo_sessions import session_key
 from adapters import clip, message_source, now_iso
+from model_api import target as model_target
 from store import config, conn, project_name, projects_touched, scan
 
 RECENT_DAYS = 2           # the user's words must be this recent
@@ -43,7 +44,7 @@ def locate(c, said: str, cwd: str = "", session: str = ""):
     scan()
     since = mem.iso_days_before(now_iso(), RECENT_DAYS)
     rows = c.execute("""SELECT e.*, s.project, s.source FROM events e JOIN sessions s ON s.id=e.session_id
-                        WHERE e.role='user' AND e.kind='message' AND e.ts>=? ORDER BY e.ts DESC""", (since,)).fetchall()
+                        LEFT JOIN session_intake i ON i.session_id=s.id WHERE i.relation IS NULL AND e.role='user' AND e.kind='message' AND e.ts>=? ORDER BY e.ts DESC""", (since,)).fetchall()
     if session:
         rows = [r for r in rows if session in (r["session_id"], session_key(r["source"], r["session_id"])[1])]
     elif cwd:
@@ -57,6 +58,14 @@ def locate(c, said: str, cwd: str = "", session: str = ""):
     return hits[0]
 
 
+def check_scope(c, cfg, sid, seq, ts):
+    s = c.execute(intake.SESSION_SQL + " WHERE s.id=?", (sid,)).fetchone()
+    if (not s or intake.routing(cfg, s)[0] != "learn" or s["relation"] or
+            not intake.allowed(s, cfg["history_mode"], intake.cutoff_at(cfg, now_iso()), seq, ts)):
+        raise ValueError("当前会话不在长期记忆处理范围内，请核对来源及历史范围")
+    return s
+
+
 def submit(c, cfg, req: dict) -> dict:
     content = mem.clean(req.get("content"), 1000)
     said = str(req.get("said") or "").strip()
@@ -65,6 +74,7 @@ def submit(c, cfg, req: dict) -> dict:
     if not model_target(cfg):
         raise ValueError("hub 还没有配置模型，没法整理记忆")
     event = locate(c, said, str(req.get("cwd") or ""), str(req.get("session") or ""))
+    check_scope(c, cfg, event["session_id"], event["seq"], event["ts"])
     rid = c.execute("""INSERT INTO remember_requests(at, agent, cwd, content, said, session_id, seq, status) VALUES(?,?,?,?,?,?,?,'pending')""",
                     (now_iso(), str(req.get("agent") or ""), str(req.get("cwd") or ""), content, clip(said, 1000),
                      event["session_id"], event["seq"])).lastrowid
@@ -90,9 +100,17 @@ def status(c, rid) -> dict:
     return {"id": r["id"], "status": r["status"], "text": describe(c, r)}
 
 
-def conversation(c, sid, seq) -> tuple[int, int, str]:
+def conversation(c, sid, seq, cfg=None) -> tuple[int, int, str]:
     rows = c.execute("SELECT seq, ts, role, kind, body FROM events WHERE session_id=? AND seq BETWEEN ? AND ? ORDER BY seq, sub",
                      (sid, seq - BEFORE, seq + AFTER)).fetchall()
+    if cfg:
+        ts = next((row["ts"] for row in rows if row["seq"] == seq), "")
+        s = check_scope(c, cfg, sid, seq, ts)
+        cutoff = intake.cutoff_at(cfg, now_iso())
+        excluded = [r["seq"] for r in rows if not intake.allowed(s, cfg["history_mode"], cutoff, r["seq"], r["ts"])]
+        lo = max((n for n in excluded if n < seq), default=-1)
+        hi = min((n for n in excluded if n > seq), default=seq + AFTER + 1)
+        rows = [r for r in rows if lo < r["seq"] < hi]
     units = list(pipeline.context_units(rows))
     # Keep the units nearest the user's message within CONTEXT_CHARS.
     kept, room = set(), CONTEXT_CHARS
@@ -111,7 +129,7 @@ def handle(c, cfg, r) -> dict:
     s = c.execute("SELECT * FROM sessions WHERE id=?", (r["session_id"],)).fetchone()
     if not s:
         raise ValueError("会话已被删除")
-    lo, hi, talk = conversation(c, s["id"], r["seq"])
+    lo, hi, talk = conversation(c, s["id"], r["seq"], cfg)
     said_msg = c.execute("SELECT body FROM events WHERE session_id=? AND seq=? AND role='user'", (s["id"], r["seq"])).fetchone()
     projects = [p for p in dict.fromkeys([s["project"], *projects_touched(c, s["id"], lo, hi)]) if p]
     text = (f"agent 转述的要点：{r['content']}\n用户原话：「{clip(said_msg['body'] if said_msg else r['said'], 1500)}」\n\n当时的对话：\n{talk}")

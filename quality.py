@@ -34,18 +34,20 @@ def evaluate(c, cfg, cases):
     return results
 
 
-def duplicates(c, threshold=0.32):
+def duplicates(c, threshold=0.32, *, within_project=False):
     """Use an inverted index to compare related records without merging anything."""
     docs, by_term = {}, defaultdict(list)
     overlap = defaultdict(int)
     for m in c.execute("SELECT id, title, content, scope FROM memories WHERE status IN ('active','stale') ORDER BY id"):
+        if within_project and not m["scope"].startswith("project:"):
+            continue
         words = recall.terms(f"{m['title']} {m['content']}")
         docs[m["id"]] = (m["scope"], len(words))
         for word in words:
-            by_term[word].append(m["id"])
+            by_term[(m["scope"] if within_project else "", word)].append(m["id"])
     for group in by_term.values():
         for a, b in combinations(group, 2):
-            if docs[a][0] != docs[b][0]:
+            if within_project or docs[a][0] != docs[b][0]:
                 overlap[a, b] += 1
     pairs = []
     for (a, b), common in overlap.items():

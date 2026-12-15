@@ -1,6 +1,14 @@
 # Changelog
 
-## Unreleased
+## 0.2.0 · 2026-12-15
+
+- Added local history previews, per-message boundaries and optional project limits. New stores default to new messages. Upgrades retain existing settings.
+- Added a persistent digest queue, batch limits, progress, pause, resume and isolated retries.
+- Added per-session overrides, delegated-session handling and optional keyword filtering for routine work.
+- Added independent digest and memory model choices for CLI and compatible APIs.
+- Added project fact identities, conflict review and a read-only same-project duplicate report.
+
+## Earlier preview
 
 - The loopback-only Compose template now works without a password on trusted single-user hosts. Setting AMH_TOKEN still requires authentication for all clients.
 

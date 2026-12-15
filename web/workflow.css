@@ -1,0 +1,59 @@
+/* Only loaded by Hub versions with the durable digest queue. */
+.preset-buttons{flex-wrap:wrap}
+.setup{margin-top:20px}
+.setup summary{display:flex;align-items:center;gap:12px;padding:16px 20px;cursor:pointer;list-style:none}
+.setup summary::-webkit-details-marker{display:none}
+.setup summary:after{content:"+";font-size:20px;color:var(--muted)}
+.setup[open] summary:after{content:"−"}
+.setup summary .sub{margin-left:auto;text-align:right;overflow-wrap:anywhere}
+.setup[open] summary{border-bottom:1px solid var(--line)}
+.setup .form{padding:20px;max-width:none;gap:14px}
+.setup .form+.form{border-top:1px solid var(--line)}
+.setup .question{font-weight:500;font-size:15px}
+.setup .hint{line-height:1.55}
+.setup .label-step{font:12px var(--mono);color:var(--accent);margin-right:8px}
+.setup-grid{display:grid;gap:14px;grid-template-columns:minmax(156px,.7fr) minmax(0,1.5fr) minmax(0,1fr)}
+.setup-grid select{background:var(--raised)}
+.setup-grid .check{align-self:end;min-height:36px}
+.setup .results{padding:12px 14px;border:1px solid var(--line);background:var(--bg-deep);border-radius:8px;white-space:pre-wrap;overflow-wrap:anywhere;margin:0;font-size:13px}
+.setup .results:empty{display:none}
+.setup .actions{row-gap:10px}
+.setup .actions .hint{margin-left:auto}
+#digestQueue{padding:18px 20px}
+.queue-title{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.queue-title h2{margin:0;font-size:15px;font-weight:500}
+.queue-title small{font:13px var(--mono);color:var(--text-2);margin-left:8px}
+.queue-stats{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px}
+.queue-stats span{font-size:12px;color:var(--text-2)}
+.queue-stats strong{font:500 20px/28px var(--sans);font-variant-numeric:tabular-nums;color:var(--text);display:block}
+.queue-track{border-radius:8px;display:flex;background:var(--raised-hover);height:7px;overflow:hidden;margin:16px 0 12px}
+.queue-track i{transition:width .2s}
+.queue-track .done{background:var(--pos)}
+.queue-track .skipped{background:var(--muted)}
+.queue-track .failed{background:var(--neg)}
+.queue-track .running{background:var(--accent)}
+#queueMessage{white-space:pre-line;margin-top:12px;overflow-wrap:anywhere}
+#queueErrors{margin-top:12px;color:var(--text-2);font-size:13px}
+#queueErrors summary{cursor:pointer;color:var(--accent)}
+#queueErrors div{margin:8px 0;border-top:1px solid var(--line);padding-top:8px;overflow-wrap:anywhere}
+#sessionPolicy{padding:12px 20px;background:var(--card)}
+#sessionPolicy .sub{flex:1;min-width:140px;overflow-wrap:anywhere}
+#sessionPolicy select{min-width:0}
+#digestQueue .negative strong{color:var(--neg)}
+@media(max-width:1050px){.setup-grid{grid-template-columns:1fr 1fr}.setup-grid .field:last-child{grid-column:1/-1}}
+@media(max-width:650px){
+  .setup-grid{grid-template-columns:minmax(0,1fr)}
+  .setup summary{flex-wrap:wrap;padding:12px}
+  .setup summary .sub{order:3;text-align:left;flex-basis:100%}
+  .setup summary:after{margin-left:auto}
+  .setup .form,#digestQueue{padding:14px}
+  .queue-stats{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .top{flex-wrap:wrap;gap:4px;height:auto;padding-block:8px}
+  .top .actions{width:100%;gap:6px}
+  .top .btn{padding:0 8px;font-size:12px}
+  .top .language-control{padding:0 2px;gap:4px}
+  .main{padding-inline:10px}
+  .top{margin-inline:-10px}
+  .sectionhead,.source-card{flex-wrap:wrap}
+  .notice{left:16px;right:16px}
+}

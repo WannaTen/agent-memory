@@ -5,6 +5,8 @@
 !examples/sessions/research.jsonl
 !examples/sessions/tutor.jsonl
 !web/index.html
+!web/workflow.js
+!web/workflow.css
 !skills/agent-memory/scripts/amh.py
 !skills/agent-memory/SKILL.md
 !skills/agent-memory/README.md

@@ -234,10 +234,36 @@ def latest(*ts) -> str:
     return max((t for t in ts if t), default=now_iso())
 
 
-def find_duplicate(c, kind, scope, content):
-    want = norm_text(content)
-    for m in c.execute("SELECT * FROM memories WHERE kind=? AND scope=? AND status IN ('active','stale')", (kind, scope)):
-        if norm_text(m["content"]) == want:
+def fact_key(text):
+    # Preserve differences such as 1.2 vs 12, --flag vs flag and case-sensitive names.
+    return " ".join(text.split()).rstrip("。.")
+
+
+def project_fact(topic, scope):
+    """Stable identity = project + subject + property + condition, never a bare keyword."""
+    return scope.startswith("project:") and bool(re.fullmatch(r"fact:[\w-]+\.[\w-]+@[\w-]+", topic or ""))
+
+
+def fact_guard(target, evidence, op, change):
+    if not project_fact(target["topic"], target["scope"]):
+        return None
+    if op.get("topic") and str(op["topic"]).strip().casefold() != target["topic"]:
+        raise Rejected("不同适用条件的项目事实应分别记录")
+    if evidence and not any(target["scope"][8:] in e.get("projects", ()) for e in evidence):
+        raise Rejected("项目事实需要来自对应项目的证据")
+    if not change["reason"] or change.get("certainty") == "unconfirmed":
+        return "请核实项目事实的变更依据"
+    if evidence and max(e["observed_at"] for e in evidence) == target["last_confirmed_at"]:
+        return "同一时间的证据存在冲突"
+    return None
+
+
+def find_duplicate(c, kind, scope, content, applies=None):
+    want = fact_key(content)
+    for m in c.execute("""SELECT * FROM memories WHERE kind=? AND scope=? AND status IN ('active','stale')
+                          AND topic IS NULL AND also_projects IS NULL AND COALESCE(applies,'')=?""",
+                       (kind, scope, applies or "")):
+        if fact_key(m["content"]) == want:
             return m
     return None
 
@@ -248,7 +274,7 @@ def modify(c, target, op, change: dict, evidence, origin, actor, batch_id) -> st
     observed = latest(*(e["observed_at"] for e in evidence)) if evidence else None
     reason = change.get("reason") or ""
     if target["topic"] and observed and observed < (target["last_confirmed_at"] or ""):
-        raise ValueError("较旧的证据不能覆盖当前目标或进度")
+        raise ValueError("较旧的证据不能覆盖当前主题")
     if op == "revise":
         update_memory(c, target["id"], actor, "revise", batch_id, note=reason, kind=change.get("kind") or target["kind"], title=change.get("title") or target["title"],
                       content=change["content"], status="active" if evidence else target["status"],
@@ -340,14 +366,16 @@ def apply_one(c, cfg, op, inputs, mem_aliases, batch_id, stats):
     if clean_applies(op.get("when")):
         change["applies"] = clean_applies(op.get("when"))
 
+    conflict = None
     if name == "add":
         if not change["content"]:
             raise Rejected("add 缺少内容")
         kind = change.pop("kind", "default")
         topic = clean(op.get("topic"), 80).casefold()
-        if not re.fullmatch(r"(?:goal|progress):[\w.-]+", topic):
-            topic = None
         scope = decide_scope(op.get("scope"), evidence)
+        fact = project_fact(topic, scope)
+        if not fact and not re.fullmatch(r"(?:goal|progress):[\w.-]+", topic):
+            topic = None
         change["title"] = change["title"] or clip(change["content"], 60)
         target = None
         if topic:
@@ -355,13 +383,15 @@ def apply_one(c, cfg, op, inputs, mem_aliases, batch_id, stats):
                                   AND status IN ('active','stale') ORDER BY last_confirmed_at DESC LIMIT 1""",
                                (scope, topic)).fetchone()
             if target:
-                name = "confirm" if target["content"] == change["content"] else "revise"
+                name = "confirm" if fact_key(target["content"]) == fact_key(change["content"]) else "revise"
+                if fact and name == "revise":
+                    conflict = "同一项目事实有不同说法，请核对适用条件和证据"
         elif policy(cfg, kind)["singleton"]:
             target = c.execute("SELECT * FROM memories WHERE kind=? AND scope=? AND status IN ('active','stale') ORDER BY updated_at DESC LIMIT 1",
                                (kind, scope)).fetchone()
             name = "revise" if target else name
-        if not target:
-            target = find_duplicate(c, kind, scope, change["content"])
+        if not target and not topic:
+            target = find_duplicate(c, kind, scope, change["content"], change.get("applies"))
             name = "confirm" if target else name
         if not target:
             mid = create_memory(c, "model", "add", batch_id, kind=kind, scope=scope, topic=topic, title=change["title"], content=change["content"],
@@ -380,13 +410,28 @@ def apply_one(c, cfg, op, inputs, mem_aliases, batch_id, stats):
 
     if max(e["observed_at"] for e in evidence) < (target["last_confirmed_at"] or ""):
         return None  # replaying old evidence cannot change or revive a newer fact
-    if target["topic"]:
+    if project_fact(target["topic"], target["scope"]):
+        guard = fact_guard(target, evidence, op, change)
+        if name == "confirm" and change["content"] and fact_key(change["content"]) != fact_key(target["content"]):
+            name = "revise"
+            conflict = "确认内容与原项目事实不同"
+        if name != "confirm":
+            conflict = conflict or guard
+    elif target["topic"]:
         if name == "confirm":
             if not change["content"]:
                 return None
             if change["content"] != target["content"]:
                 name = "revise"
     if name == "confirm":
+        if project_fact(target["topic"], target["scope"]):
+            # Replaying the same source range cannot refresh confidence or invalidate
+            # a pending proposal by needlessly advancing its base version.
+            evidence = [e for e in evidence if not c.execute(
+                "SELECT 1 FROM evidence WHERE memory_id=? AND ref=? AND from_seq IS ? AND to_seq IS ?",
+                (target["id"], e["ref"], e.get("from_seq"), e.get("to_seq"))).fetchone()]
+            if not evidence:
+                return None
         for e in evidence:
             add_evidence(c, target["id"], e, "confirm", batch_id)
         fields = {"last_confirmed_at": latest(target["last_confirmed_at"], *(e["observed_at"] for e in evidence)), "status": "active"}
@@ -398,7 +443,7 @@ def apply_one(c, cfg, op, inputs, mem_aliases, batch_id, stats):
 
     if name in ("revise", "supersede") and not change["content"]:
         raise Rejected(f"{name} 缺少新内容")
-    reason = protected(target, origin)
+    reason = protected(target, origin) or conflict
     if reason:
         propose(c, target, name, change, evidence, origin, reason, batch_id)
         stats["proposals"] += 1
@@ -461,7 +506,7 @@ def review_one(c, cfg, op, inputs, mem_aliases, batch_id, stats):
         origin = decide_origin(op.get("origin"), evidence)
         touches_content = True
     else:
-        touches_content = norm_text(change["content"]) != norm_text(target["content"])
+        touches_content = fact_key(change["content"]) != fact_key(target["content"])
         if touches_content and not evidence:
             raise Rejected("修改内容需要引用输入作为证据")
         if not touches_content and all(change.get(k) in (None, target[k]) for k in ("title", "kind", "certainty")):
@@ -484,6 +529,8 @@ def review_one(c, cfg, op, inputs, mem_aliases, batch_id, stats):
         reason = "固定或手动修改过的记忆"
     else:
         reason = protected(target, origin) if touches_content else None
+    if touches_content:
+        reason = fact_guard(target, evidence, op, change) or reason
     if reason:
         propose(c, target, name, change, evidence, origin, reason, batch_id)
         stats["proposals"] += 1
@@ -508,6 +555,8 @@ def apply_merges(c, scope, merges, mem_aliases: dict, batch_id) -> dict:
                 raise Rejected("只能合并同一范围、同一 kind 的有效记忆")
             if any(r["topic"] or r["also_projects"] for r in rows):
                 raise Rejected("带主题或跨项目适用范围的记忆不参与普通合并")
+            if len({r["applies"] or "" for r in rows}) != 1:
+                raise Rejected("不同适用条件的记忆需要分别保留")
             if any(r["pinned"] or r["user_edited"] for r in rows):
                 raise Rejected("包含固定或手动修改过的记忆")
             if any(c.execute("SELECT 1 FROM proposals WHERE memory_id=? AND status='pending'", (r["id"],)).fetchone() for r in rows):
@@ -675,6 +724,8 @@ def delete_session(c, sid) -> dict:
     for r in c.execute("SELECT id, session_ids FROM rollups").fetchall():
         if sid in json.loads(r["session_ids"] or "[]"):
             c.execute("DELETE FROM rollups WHERE id=?", (r["id"],))  # rebuilt later without this session
+    for table in ("session_intake", "digest_tasks", "digest_failures"):
+        c.execute(f"DELETE FROM {table} WHERE session_id=?", (sid,))
     for table, col in (("digests", "session_id"), ("events", "session_id"), ("sessions", "id"), ("remember_requests", "session_id")):
         c.execute(f"DELETE FROM {table} WHERE {col}=?", (sid,))
     review = 0

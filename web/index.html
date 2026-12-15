@@ -664,13 +664,15 @@ async function load() {
   const q = encodeURIComponent($('#sessionSearch').value.trim()), mq = encodeURIComponent($('#memorySearch').value.trim());
   const [status, sessions, memories, proposals] = await Promise.all([api('/api/status'), api('/api/sessions?q=' + q),
     api(`/api/memories?status=${state.memoryStatus}&kind=${encodeURIComponent(state.memoryKind)}&q=${mq}`), api('/api/proposals')]);
+  // Older servers may still be serving this page from a shared checkout.
+  if (status.digest_queue && !state.workflow) state.workflow = await import('/workflow.js');
   Object.assign(state, {status, sessions, memories, proposals});
   if (state.page === 'agentmem') loadAgentMemory();
   if (state.page === 'recall') api('/api/recalls?limit=100').then(r => { state.recall = r; renderRecall(); }).catch(() => {});
   render();
   if (!state.settingsDirty) fillSettings();
   const job = status.job;
-  if (state.wasRunning && !job.running) toast(job.error ? t('Memory update failed: ') + job.error : t('Memory updated · ') + jobSummary(job.result));
+  if (state.wasRunning && !job.running && !state.workflow) toast(job.error ? t('Memory update failed: ') + job.error : t('Memory updated · ') + jobSummary(job.result));
   state.wasRunning = job.running;
 }
 
@@ -770,14 +772,14 @@ function render() {
   $('#ledger').innerHTML = (state.memoryStatus === 'active' ? mm : []).slice(0, 8).map(x => memoryRow(x, false)).join('') || `<div class="empty">${t("No memories yet")}</div>`;
   $('#batchList').innerHTML = batches.map(b => {
     const st = JSON.parse(b.stats || '{}'), info = b.error || Object.entries(st).filter(([, v]) => typeof v === 'number' && v).map(([k, v]) => `${v} ${t(k)}`).join(' · ');
-    return `<div class="row"><span class="run-kind">${esc(stageName(b.kind))}</span><div class="rowmain"><div class="rowtitle ${b.status === 'error' ? 'tag-neg' : ''}">${esc(info || t(b.status === 'ok' ? 'no changes' : b.status))}</div><div class="rowmeta">${esc(t(b.trigger))} · ${ago(b.started_at)}</div></div></div>`;
+    return `<div class="row"><span class="run-kind">${esc(stageName(b.kind))}</span><div class="rowmain"><div class="rowtitle ${b.status === 'error' ? 'tag-neg' : b.status === 'partial' ? 'amber' : ''}">${esc(info || t(b.status === 'ok' ? 'no changes' : b.status))}</div><div class="rowmeta">${esc(t(b.trigger))} · ${ago(b.started_at)}</div></div></div>`;
   }).join('') || `<div class="empty">${t("No runs yet")}</div>`;
 
   $('#sessionTotal').textContent = tr(`${ss.length} of ${counts.sessions} sessions`, `${ss.length} / ${counts.sessions} 个会话`);
   const sessionDetail = $('#sessionDetail');
   sessionDetail.remove();
   $('#sessionTable').innerHTML = ss.map(x => {
-    const done = x.digested_seq >= x.last_seq ? t("yes") : x.digested_seq >= 0 ? t("partly") : t("no");
+    const done = state.workflow?.decisionLabel(x) || (x.digested_seq >= x.last_seq ? t("yes") : x.digested_seq >= 0 ? t("partly") : t("no"));
     return `<tr class="clickable" data-session="${esc(x.id)}"><td><span class="badge">${esc(x.source)}</span></td><td><div class="cell-title"><button class="session-expander" type="button" aria-expanded="${state.openSession === x.id}" aria-controls="sessionDetail" aria-label="${esc(tr('Toggle session details', '展开或折叠会话详情'))}">${icon('chevron')}</button><span class="text">${esc(x.title || x.id)}</span></div></td><td class="ellipsis" title="${esc(x.cwd || '')}">${esc(x.project || '—')}</td><td class="num">${num(x.event_count)}</td><td class="quiet">${done}</td><td class="quiet">${ago(x.updated_at)}</td></tr>`;
   }).join('') || `<tr><td colspan="6" class="empty">${t("No sessions yet")}</td></tr>`;
 
@@ -800,6 +802,7 @@ function render() {
       <div class="rowmeta">${esc(scopeLabel(p.scope))} · ${tr("now: ", "当前：")}${esc(p.content)}</div><div class="rowbody">${p.op === 'retire' ? esc(pl.reason || '') : esc(pl.content)}</div><div class="rowmeta">${esc(p.reason)} · ${esc((pl.evidence || []).map(e => `「${e.quote}」`).join(' '))}</div></div>`;
   }).join('');
 
+  state.workflow?.render();
   $('#sourceList').innerHTML = Object.entries(c.sources).map(([k, v]) => `<div class="source-card"><div class="rowmain"><div class="rowtitle">${esc(k)}${(v.kind || 'jsonl') !== k ? `<span class="badge">${esc(v.kind || 'jsonl')}</span>` : ''}</div><div class="rowmeta">${esc(v.path || v.command || '')}</div></div><div class="rowactions"><button class="btn mini" data-edit="${esc(k)}">${t("Edit")}</button><button class="switch ${v.enabled ? 'on' : ''}" data-toggle="${esc(k)}" aria-pressed="${!!v.enabled}" aria-label="${esc(k)}"><span></span></button></div></div>`).join('') || `<div class="empty">${t("No sources")}</div>`;
 }
 
@@ -819,7 +822,7 @@ function fillSettings() {
   });
   const c = state.status.config, f = $('#settingsForm');
   for (const el of f.elements) {
-    if (!el.name) continue;
+    if (!el.name || el.disabled) continue;
     const [a, b] = el.name.split('.');
     if (a === 'json') el.value = JSON.stringify(c[b] ?? {}, null, 2);
     else if (el.type === 'checkbox') el.checked = !!(b ? c[a]?.[b] : c[a]);
@@ -831,6 +834,7 @@ function fillSettings() {
 function syncProvider() {
   const apiMode = $('#settingsForm').elements.model_provider.value === 'api';
   $('#apiModel').hidden = !apiMode;
+  if ($('#digestModel')) $('#digestModel').closest('.field').hidden = !apiMode;
   $('#cliModel').hidden = apiMode;
 }
 $('#settingsForm').elements.model_provider.onchange = syncProvider;
@@ -891,6 +895,7 @@ function closeSession() {
 async function openSession(id) {
   const request = ++sessionRequest;
   state.openSession = id;
+  state.workflow?.sessionOptions(state.sessions.find(x => x.id === id));
   $('#detailTitle').textContent = tr('Loading session…', '正在加载会话…');
   $('#detailDigests').textContent = '';
   $('#detailEvents').textContent = '';
@@ -901,7 +906,7 @@ async function openSession(id) {
   if (request !== sessionRequest || state.openSession !== id) return;
   const s = state.sessions.find(x => x.id === id);
   $('#detailTitle').textContent = `${s ? s.title : id} · ${d.events.length} ${tr("events", "个事件")}`;
-  $('#detailDigests').innerHTML = d.digests.map(g => `<div class="row"><span class="badge violet">${tr("digest", "摘要")} #${g.from_seq}–${g.to_seq}</span><div class="rowmain"><div class="rowbody">${esc(g.body)}</div></div><span class="sub">${t(g.consumed_at ? 'merged' : 'pending')}</span></div>`).join('');
+  $('#detailDigests').innerHTML = d.digests.map(g => `<div class="row"><span class="badge violet">${tr("digest", "摘要")} #${g.from_seq}–${g.to_seq}</span><div class="rowmain"><div class="rowbody">${esc(g.body)}</div></div><span class="sub">${g.memory_eligible === 0 ? tr('Summary only','仅摘要') : t(g.consumed_at ? 'merged' : 'pending')}</span></div>`).join('');
   $('#detailEvents').innerHTML = d.events.map(e => `<div class="event ${esc(e.kind)}"><span class="badge">${esc(e.kind === 'message' ? e.role : e.kind.replace('_', ' '))}</span><div class="rowbody">${esc(e.body)}</div><span class="sub">${esc((e.ts || '').slice(5, 16).replace('T', ' '))}</span></div>`).join('') || `<div class="empty">${t("No events")}</div>`;
   $('#sessionDetail').hidden = false;
 
@@ -910,8 +915,9 @@ async function openSession(id) {
 function openEditor(name) {
   const spec = name ? state.status.config.sources[name] : {kind: 'jsonl', enabled: true, path: ''}, f = $('#sourceForm');
   state.editing = name;
+  state.workflow?.editSource(spec);
   f.sourceName.value = name || ''; f.kind.value = spec.kind || 'jsonl'; f.path.value = spec.path || ''; f.command.value = spec.command || ''; f.enabled.checked = !!spec.enabled;
-  $('#mapFields').innerHTML = MAP_FIELDS.map(k => `<div class="field"><label>${esc(tr(k, {session:"会话",ts:"时间戳",role:"角色",content:"内容",cwd:"工作目录",title:"标题",records:"记录列表"}[k]))}</label><input name="map.${k}" value="${esc((spec.map || {})[k] || '')}" placeholder="${tr("default", "默认")}"></div>`).join('');
+  $('#mapFields').innerHTML = MAP_FIELDS.map(k => `<div class="field"><label>${esc(tr(k, {session:"会话",ts:"时间戳",role:"角色",content:"内容",cwd:"工作目录",title:"标题",records:"记录列表",parent:"父会话编号",relation:"会话类型"}[k]))}</label><input name="map.${k}" value="${esc((spec.map || {})[k] || '')}" placeholder="${tr("default", "默认")}"></div>`).join('');
   $('#deleteSource').hidden = !name;
   syncEditor();
   $('#sourceEditor').hidden = false;
@@ -935,6 +941,7 @@ $('#refresh').onclick = async () => {
   toast(tr(`Indexed ${r.events} new events from ${r.files} changed files, ${r.imports} agent memories`, `已从 ${r.files} 个变更文件索引 ${r.events} 个新事件、${r.imports} 条智能体记忆`) + (r.errors.length ? tr(` · ${r.errors.length} errors: ${r.errors[0]}`, ` · ${r.errors.length} 个错误：${r.errors[0]}`) : ''));
 };
 $('#runMemory').onclick = async () => {
+  if (state.workflow) return state.workflow.run('manual');
   const r = await api('/api/memory/run', {});
   toast(r.started ? t("Updating memory in the background\u2026") : r.reason === 'unchanged'
     ? tr('No new input · memory update skipped', '没有新增输入 · 已跳过记忆更新') : t("Memory update already running"));
@@ -1008,6 +1015,7 @@ $('#sourceForm').onsubmit = async e => {
     const map = Object.fromEntries(MAP_FIELDS.map(k => [k, f['map.' + k].value.trim()]).filter(([, v]) => v));
     if (Object.keys(map).length) spec.map = map;
   }
+  if (state.workflow) spec.processing = f.processing.value;
   const patch = {sources: {[name]: spec}};
   if (state.editing && state.editing !== name) patch.sources[state.editing] = null;
   await api('/api/config', patch);
@@ -1039,7 +1047,7 @@ $('#settingsForm').onsubmit = async e => {
   const patch = {trim: {}, recall: {}};
   try {
     for (const el of e.target.elements) {
-      if (!el.name) continue;
+      if (!el.name || el.disabled) continue;
       const [a, b] = el.name.split('.');
       if (a === 'json') patch[b] = JSON.parse(el.value);
       else if (el.type === 'checkbox') { if (b) patch[a][b] = el.checked; else patch[a] = el.checked; }
@@ -1075,9 +1083,13 @@ $('#languageToggle').onchange = e => {
   renderRecall();
   if (state.openSession) openSession(state.openSession);
 };
+window.addEventListener('unhandledrejection', e => toast(e.reason?.message || String(e.reason)));
 applyLanguage();
 load().catch(e => toast(t('Failed to load: ') + e.message));
 setInterval(() => load().catch(() => {}), 30000);
 setInterval(() => { if (state.status?.job.running) renderProgress(); }, 1000);
-setInterval(() => { if (state.status?.job.running) load().catch(() => {}); }, 2000);
+setInterval(() => {
+  if (state.workflow) state.workflow.poll();
+  else if (state.status?.job.running) load().catch(() => {});
+}, 2000);
 </script></body></html>
